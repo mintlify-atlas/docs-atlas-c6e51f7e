@@ -1,0 +1,117 @@
+---
+title: "addPanel: Inject Custom Components into Rancher UI Slots"
+description: "Render custom Vue components in Rancher Dashboard panel slots including detail masthead, detail top, and the About page using the addPanel API method."
+---
+
+A panel is a predefined area in the Rancher Dashboard UI where you can inject a custom Vue component. Unlike tabs, panels do not replace existing content — they augment it by adding a component to a specific slot above or around existing elements.
+
+## addPanel
+
+Available from Rancher v2.7.2.
+
+```typescript
+plugin.addPanel(where: string, when: LocationConfig, options: object);
+```
+
+<ParamField path="body.where" type="string" required>
+  Location constant. See [PanelLocation values](#panellocation-values) below.
+</ParamField>
+
+<ParamField path="body.when" type="LocationConfig" required>
+  Conditions controlling when the panel appears. Filter by `resource`, `product`, `cluster`, `mode`, and other `LocationConfig` fields. See the [overview](/extensions/api/overview#locationconfig-fields) for all options.
+</ParamField>
+
+<ParamField path="body.options" type="object" required>
+  Panel configuration containing a `component` property.
+</ParamField>
+
+---
+
+## PanelLocation values
+
+| Constant | Since | Description |
+|---|---|---|
+| `PanelLocation.DETAILS_MASTHEAD` | v2.7.2 | Slot in the masthead area of a resource detail page. Available in `detail`, `edit`, `config`, and `create` (v2.7.7+) modes |
+| `PanelLocation.DETAIL_TOP` | v2.7.2 | Slot at the top of the detail view body. Available in the same modes as `DETAILS_MASTHEAD` |
+| `PanelLocation.RESOURCE_LIST` | v2.7.2 | Slot above the table on a resource list page. Available in `list` mode |
+| `PanelLocation.ABOUT_TOP` | v2.13.0 | Slot at the top of the Rancher About page |
+
+---
+
+## Options
+
+All `PanelLocation` values accept a single options field:
+
+<ParamField path="body.component" type="Function" required>
+  A dynamic import returning the Vue component to render in the panel slot. Use `() => import('./MyComponent.vue')`.
+</ParamField>
+
+---
+
+## PanelLocation.DETAILS_MASTHEAD
+
+Renders a component inside the masthead (header area) of a resource detail page. The component appears in `detail`, `edit`, `config`, and `create` modes.
+
+```typescript
+import { PanelLocation } from '@shell/core/types';
+
+plugin.addPanel(
+  PanelLocation.DETAILS_MASTHEAD,
+  { resource: ['catalog.cattle.io.clusterrepo'] },
+  { component: () => import('./MastheadDetailsComponent.vue') }
+);
+```
+
+---
+
+## PanelLocation.DETAIL_TOP
+
+Renders a component at the top of the detail view body, just below the masthead. Useful for summary banners, status indicators, or contextual help that should sit above the main content.
+
+```typescript
+import { PanelLocation } from '@shell/core/types';
+
+plugin.addPanel(
+  PanelLocation.DETAIL_TOP,
+  { resource: ['catalog.cattle.io.clusterrepo'] },
+  { component: () => import('./DetailTopComponent.vue') }
+);
+```
+
+---
+
+## PanelLocation.RESOURCE_LIST
+
+Renders a component above the resource table on a list view page. Use this for informational banners, filters, or aggregate statistics that apply to the entire resource list.
+
+```typescript
+import { PanelLocation } from '@shell/core/types';
+
+plugin.addPanel(
+  PanelLocation.RESOURCE_LIST,
+  { resource: ['catalog.cattle.io.app'] },
+  { component: () => import('./BannerComponent.vue') }
+);
+```
+
+---
+
+## PanelLocation.ABOUT_TOP
+
+Available from Rancher v2.13.0.
+
+Renders a component at the top of the Rancher About page. This slot is fixed to that single page so the `when` argument is typically an empty object.
+
+<Note>
+  This panel appears only in the designated area at the top of the About page. Pass `{}` as the `when` argument since no resource or product filtering is needed.
+</Note>
+
+```typescript
+import { PanelLocation } from '@shell/core/types';
+
+plugin.addPanel(
+  PanelLocation.ABOUT_TOP,
+  {},
+  { component: () => import('./BannerComponent.vue') }
+);
+```

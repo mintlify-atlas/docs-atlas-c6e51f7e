@@ -1,0 +1,334 @@
+---
+title: 'Unit Testing Rancher Dashboard Components and Utilities'
+description: 'How Jest is configured in Rancher Dashboard, where to place test files, how to write component and utility tests with shallowMount, and how to run them in CI.'
+
+---
+
+The Rancher Dashboard uses [Jest](https://jestjs.io/) together with [Vue Test Utils](https://test-utils.vuejs.org/) to unit-test components, utilities, store modules, and composables. Tests run against a `jsdom` environment and are written in TypeScript. This page explains the setup, conventions, and patterns you need to know before writing or reviewing tests.
+
+## Jest configuration
+
+Jest is configured in `jest.config.js` at the root of the repository. Key settings are summarised below.
+
+<AccordionGroup>
+  <Accordion title="Preset and environment">
+    - **Preset**: `ts-jest` — TypeScript files are transpiled by `ts-jest` with `isolatedModules: true`.
+    - **Test environment**: `jsdom` — simulates a browser DOM without launching a real browser.
+    - **Timezone**: forced to `UTC` so time-sensitive tests are deterministic.
+  </Accordion>
+  <Accordion title="Module path aliases">
+    Jest maps the same path aliases used in the application source so imports resolve correctly in tests:
+
+    | Alias | Resolves to |
+    |---|---|
+    | `~/`, `~~/`, `@/` | `<rootDir>/` |
+    | `@shell/` | `<rootDir>/shell/` |
+    | `@pkg/` | `<rootDir>/pkg/` |
+    | `@components/` | `<rootDir>/pkg/rancher-components/src/components/` |
+  </Accordion>
+  <Accordion title="Transform pipeline">
+    - `.js` files → `babel-jest`
+    - `.vue` files → `@vue/vue3-jest` (with a custom wrapper that calls `registerTs`)
+    - `.ts` / `.tsx` files → `ts-jest`
+    - `.svg` files → `svgTransform.js` (returns an empty module)
+    - Binary assets (images, fonts, media) → `svgTransform.js`
+  </Accordion>
+  <Accordion title="Coverage">
+    Coverage is collected from `shell/**/*.{vue,ts,js}` and `pkg/rancher-components/src/components/**/*.{vue,ts,js}`, reported to `coverage/unit/` in JSON, HTML, and text-summary formats. Coverage is **not** collected automatically during normal `yarn test:ci` runs; it is enabled separately in CI pipelines. Results are published to [Codecov](https://app.codecov.io/gh/rancher/dashboard).
+  </Accordion>
+</AccordionGroup>
+
+## Where tests live
+
+Tests follow a co-location convention: every test file lives in a `__tests__/` subdirectory next to the source file it exercises, and its name mirrors the source file with a `.test.ts` suffix.
+
+```
+shell/utils/
+├── array.ts
+└── __tests__/
+    └── array.test.ts
+
+shell/edit/auth/
+├── AuthProviderWarningBanners.vue
+└── __tests__/
+    └── AuthProviderWarningBanners.test.ts
+```
+
+<Note>
+The `__tests__/utils/` directory is excluded from the test runner. Place shared test helpers there without worrying about them being picked up as test suites.
+</Note>
+
+Jest discovers test files that satisfy **all** of these criteria:
+
+- Contain a `__tests__/` segment in the path, **and**
+- End with `.test.ts`, `.test.js`, `.spec.ts`, or `.spec.js`.
+
+The following directories are ignored entirely: `node_modules/`, `cypress/`, `scripts/`, `docusaurus/`, `stories/`, `shell/scripts/`, `drone/`.
+
+## Global test helpers (`jest.setup.js`)
+
+`jest.setup.js` runs after the test framework is installed but before any test suite executes. It performs three categories of setup.
+
+### Global Vue configuration
+
+A shared Vue application instance is created and configured with the plugins, directives, and components that most components expect to find at runtime:
+
+- **i18n plugin** — the `t` mock returns `%key%` so assertions can match on translation keys without depending on real locale files.
+- **FloatingVue** — tooltip library registered globally.
+- **`v-select`** — registered as a global component.
+- **`v-clean-html`**, **`v-clean-tooltip`**, **`v-stripped-aria-label`** — custom directives.
+- **`$store` mock** — a Vuex-compatible object with `getters`, `dispatch: jest.fn()`, and `commit: jest.fn()`.
+
+### Browser API mocks
+
+`jsdom` does not implement every browser API. The setup file polyfills the most common missing ones inside a `beforeAll` hook:
+
+- `window.matchMedia`
+- `HTMLCanvasElement.prototype.getContext`
+- `window.IntersectionObserver`
+
+### Per-test state resets
+
+A `beforeEach` hook calls `jest.restoreAllMocks()` before every test, restoring any mocked implementation to its original and preventing test pollution. It also resets the `$store` mock.
+
+## Writing tests
+
+### `describe` / `it` / `expect` patterns
+
+Structure your tests with a noun-first outer `describe` that names the function, method, or component, and verb-first `it` blocks that express the expected behaviour.
+
+```typescript
+import { addObject } from '@shell/utils/array';
+
+describe('addObject', () => {
+  describe('given a new item', () => {
+    it('should append the item to the array', () => {
+      const arr: object[] = [];
+      const item = { key: 'value' };
+
+      addObject(arr, item);
+
+      expect(arr).toStrictEqual([item]);
+    });
+  });
+
+  describe('given a duplicate item', () => {
+    it('should not add the item again', () => {
+      const item = { key: 'value' };
+      const arr = [item];
+
+      addObject(arr, item);
+
+      expect(arr).toStrictEqual([item]);
+    });
+  });
+});
+```
+
+<Tip>
+Use `toStrictEqual` instead of `toEqual` — it checks object types as well as values, catching cases where plain objects are compared with class instances.
+</Tip>
+
+### AAA pattern (Arrange, Act, Assert)
+
+Keep each `it` block focused on a single expectation and follow the AAA structure:
+
+<CodeGroup>
+
+```typescript good.test.ts
+describe('isRequired', () => {
+  it('should return true for valid data', () => {
+    // Arrange
+    const data = { key: 'required case' };
+
+    // Act
+    const result = isRequired(data);
+
+    // Assert
+    expect(result).toBe(true);
+  });
+
+  it('should return false for malformed data', () => {
+    const data = { key: 'required case', key2: 'extra field' };
+
+    const result = isRequired(data);
+
+    expect(result).toBe(false);
+  });
+});
+```
+
+```typescript avoid.test.ts
+// Avoid: multiple unrelated assertions in one it block
+it('tests everything', () => {
+  let data = { key: 'required case' };
+  expect(isRequired(data)).toBe(true);       // assertion 1
+  data.key = 'something else';
+  expect(isRequired(data)).toBe(true);       // assertion 2
+  data['key2'] = 'another';
+  expect(isRequired(data)).toBe(false);      // assertion 3
+});
+```
+
+</CodeGroup>
+
+### Parameterised tests with `it.each`
+
+When the same logic must be verified against many input/output pairs, use `it.each` instead of duplicating test blocks.
+
+```typescript
+describe('isRequired', () => {
+  it.each([
+    ['required case', true],
+    ['something else', true],
+    ['',              false],
+  ])('given key "%s" should return %s', (key, expected) => {
+    const result = isRequired({ key });
+
+    expect(result).toBe(expected);
+  });
+});
+```
+
+### Testing Vue components
+
+#### `shallowMount` vs `mount`
+
+Prefer `shallowMount` for component tests. It stubs all child components so the test exercises only the component under test and avoids failures caused by child component dependencies.
+
+Use `mount` only when the rendered output of child components is essential to the assertion.
+
+```typescript
+import { shallowMount } from '@vue/test-utils';
+import MyComponent from '@shell/components/MyComponent.vue';
+
+describe('MyComponent', () => {
+  it('should render the title prop', () => {
+    const wrapper = shallowMount(MyComponent, {
+      props: { title: 'Hello' },
+    });
+
+    expect(wrapper.text()).toContain('Hello');
+  });
+});
+```
+
+#### Testing props
+
+Pass props through the `props` option of `shallowMount` / `mount`. For components whose props are defined by a mixin, read prop values with `wrapper.attributes('propName')` rather than `wrapper.props('propName')`.
+
+```typescript
+it('should accept a disabled prop', () => {
+  const wrapper = shallowMount(MyButton, { props: { disabled: true } });
+
+  expect(wrapper.attributes('disabled')).toBeDefined();
+});
+```
+
+#### Testing emitted events
+
+Assert on emitted events by checking `wrapper.emitted()`. Prefer asserting on rendered output where possible, as it tests behaviour rather than implementation.
+
+```typescript
+it('should emit update on input change', async () => {
+  const wrapper = shallowMount(MyInput);
+  const input = wrapper.find('input');
+
+  await input.setValue('new value');
+
+  expect(wrapper.emitted('update:modelValue')).toHaveLength(1);
+  expect(wrapper.emitted('update:modelValue')![0]).toStrictEqual(['new value']);
+});
+```
+
+#### Testing slots
+
+Provide slot content via the `slots` option.
+
+```typescript
+it('should render default slot content', () => {
+  const wrapper = shallowMount(Card, {
+    slots: { default: '<p>Slot content</p>' },
+  });
+
+  expect(wrapper.text()).toContain('Slot content');
+});
+```
+
+#### Reading banner text
+
+Banner components expose their content through slots rather than `text()`. Access the slot children directly:
+
+```typescript
+const banner = wrapper.findComponent(Banner);
+const text = banner.vm.$slots.default()[0].children;
+
+expect(text).toBe('Expected banner message');
+```
+
+#### Asserting behaviour, not internals
+
+Test what the user sees, not internal component state.
+
+<CodeGroup>
+
+```typescript prefer.test.ts
+// Preferred: assert on rendered output
+const wrapper = mount(NumberInput);
+await wrapper.find('[data-testid="number-input"]').setValue(42);
+
+expect(wrapper.text()).toContain('42');
+```
+
+```typescript avoid.test.ts
+// Avoid: asserting on emitted events when rendered output suffices
+const wrapper = mount(NumberInput);
+await wrapper.find('[data-testid="number-input"]').setValue(42);
+
+expect(wrapper.emitted('input')[0][0]).toBe(42);
+```
+
+</CodeGroup>
+
+## Running tests
+
+<Steps>
+  <Step title="Run the full test suite">
+    ```bash
+    yarn test:ci
+    ```
+    This is the command used in CI. It outputs JUnit XML to `unit-test-reports/unit-tests.xml`.
+  </Step>
+  <Step title="Run a single test file">
+    Pass the full path to the test file as a positional argument:
+
+    ```bash
+    yarn test:ci shell/utils/__tests__/array.test.ts
+    ```
+  </Step>
+  <Step title="Watch mode during development">
+    ```bash
+    yarn test
+    ```
+    Watches for file changes and re-runs affected tests automatically.
+  </Step>
+  <Step title="Debug in VS Code">
+    Open the **Run and Debug** panel (`Ctrl`+`Shift`+`D`), select **Debug Jest Tests** from the dropdown, then press `F5`. You can set breakpoints, inspect variables, and step through test code.
+  </Step>
+</Steps>
+
+## Coverage
+
+<Note>
+Coverage collection is disabled by default (`collectCoverage: false` in `jest.config.js`). It is enabled in CI pipelines automatically.
+</Note>
+
+When coverage is collected it writes to `coverage/unit/` in three formats:
+
+| Format | File |
+|---|---|
+| JSON | `coverage/unit/coverage-final.json` |
+| HTML report | `coverage/unit/index.html` |
+| Terminal summary | printed to stdout |
+
+Coverage is measured against all `.vue`, `.ts`, and `.js` files under `shell/` and `pkg/rancher-components/src/components/`. Declaration files (`.d.ts`) are excluded. Combined unit and E2E coverage results are published to [Codecov](https://app.codecov.io/gh/rancher/dashboard) on every push to `master` and `release` branches.

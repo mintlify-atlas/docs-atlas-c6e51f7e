@@ -1,0 +1,222 @@
+---
+title: "addAction: Add Custom Buttons to Header and Tables"
+description: "Add custom buttons and icon actions to the Rancher Dashboard header or resource list tables using the addAction API with inline and bulk modes."
+---
+
+Actions are buttons or icon controls that users click to trigger a function. You add them to Rancher Dashboard with `plugin.addAction`, targeting either the global header or the action menu on a resource list table.
+
+## addAction
+
+Available from Rancher v2.7.2.
+
+```typescript
+plugin.addAction(where: string, when: LocationConfig, options: object);
+```
+
+<ParamField path="body.where" type="string" required>
+  Location constant. Accepted values: `ActionLocation.HEADER`, `ActionLocation.TABLE`.
+</ParamField>
+
+<ParamField path="body.when" type="LocationConfig" required>
+  Conditions controlling when the action appears. Pass `{}` to apply everywhere, or filter by `resource`, `product`, `cluster`, `mode`, and other `LocationConfig` fields. See the [overview](/extensions/api/overview#locationconfig-fields) for all options.
+</ParamField>
+
+<ParamField path="body.options" type="object" required>
+  Configuration specific to the chosen location. See the sections below.
+</ParamField>
+
+---
+
+## ActionLocation.HEADER
+
+Available from Rancher v2.7.2.
+
+Adds a button to the global header bar that is visible across the entire dashboard. Header actions receive a tooltip, an optional keyboard shortcut, an icon, and an `invoke` handler.
+
+### Options
+
+<ParamField path="body.tooltip" type="string">
+  Text displayed in the button tooltip.
+</ParamField>
+
+<ParamField path="body.tooltipKey" type="string">
+  Translation key for the tooltip. Supersedes `tooltip` when both are set.
+</ParamField>
+
+<ParamField path="body.shortcut" type="string">
+  Single character for a keyboard shortcut. The default binding is `Ctrl+<key>` on Linux/Windows and `Meta+<key>` on macOS. Example: `'m'` binds `Ctrl+m`.
+</ParamField>
+
+<ParamField path="body.icon" type="string">
+  Icon name from [rancher icons](https://rancher.github.io/icons/), e.g. `'icon-pipeline'`.
+</ParamField>
+
+<ParamField path="body.svg" type="Function">
+  SVG icon module loaded with `require('@pkg/...')` as an alternative to `icon`.
+</ParamField>
+
+<ParamField path="body.enabled" type="Function">
+  Called with the current context; return `true` to show the action, `false` to hide it.
+</ParamField>
+
+<ParamField path="body.invoke" type="Function" required>
+  Handler called when the user clicks the button. Receives `(opts, resources)`.
+</ParamField>
+
+### Examples
+
+Icon-based header action with a keyboard shortcut:
+
+```typescript
+import { ActionLocation } from '@shell/core/types';
+
+plugin.addAction(
+  ActionLocation.HEADER,
+  {},
+  {
+    tooltipKey: 'plugin-examples.header-action-one',
+    tooltip:    'Test Action1',
+    shortcut:   'm',
+    icon:       'icon-pipeline',
+    invoke(opts: any, resources: any) {
+      console.log('action executed 1', this);
+      console.log(opts);
+      console.log(resources);
+    }
+  }
+);
+```
+
+SVG-based header action with an enabled guard:
+
+```typescript
+import { ActionLocation } from '@shell/core/types';
+
+plugin.addAction(
+  ActionLocation.HEADER,
+  {},
+  {
+    tooltipKey: 'plugin-examples.header-action-two',
+    tooltip:    'Test Action2',
+    shortcut:   'b',
+    svg:        require('@pkg/test-features/icons/rancher-desktop.svg'),
+    enabled(ctx: any) {
+      return true;
+    },
+    invoke(opts: any, resources: any) {
+      console.log('action executed 2', this);
+      console.log(opts);
+      console.log(resources);
+    }
+  }
+);
+```
+
+---
+
+## ActionLocation.TABLE
+
+Available from Rancher v2.7.2.
+
+Adds an entry to the action menu on a resource list table. Table actions can be **inline** (appear in the row action menu for a single item) or **bulkable** (also appear in the bulk action bar when multiple rows are selected).
+
+### Options
+
+<ParamField path="body.label" type="string">
+  Display label for the action menu entry.
+</ParamField>
+
+<ParamField path="body.labelKey" type="string">
+  Translation key for the label. Supersedes `label` when both are set.
+</ParamField>
+
+<ParamField path="body.icon" type="string">
+  Icon name from [rancher icons](https://rancher.github.io/icons/).
+</ParamField>
+
+<ParamField path="body.svg" type="Function">
+  SVG icon module as an alternative to `icon`.
+</ParamField>
+
+<ParamField path="body.divider" type="boolean">
+  When `true`, renders a separator line in the action menu instead of a clickable entry. Useful for grouping related actions.
+</ParamField>
+
+<ParamField path="body.multiple" type="boolean">
+  When `true`, the action appears in both the inline row menu and the bulk action bar, allowing it to operate on multiple selected items simultaneously.
+</ParamField>
+
+<ParamField path="body.enabled" type="Function">
+  Called with the current context; return `true` to show the action.
+</ParamField>
+
+<ParamField path="body.invoke" type="Function" required>
+  Handler called when the action is triggered. Receives `(opts: ActionOpts, values: any[])` where `values` is the array of selected resources.
+</ParamField>
+
+### Examples
+
+Render a divider in the action menu:
+
+```typescript
+import { ActionLocation } from '@shell/core/types';
+
+plugin.addAction(
+  ActionLocation.TABLE,
+  { resource: ['catalog.cattle.io.clusterrepo'] },
+  { divider: true }
+);
+```
+
+Inline-only action (appears in the row action menu for a single item):
+
+```typescript
+import { ActionLocation } from '@shell/core/types';
+import { ActionOpts } from '@shell/core/types';
+
+plugin.addAction(
+  ActionLocation.TABLE,
+  { resource: ['catalog.cattle.io.clusterrepo'] },
+  {
+    label:    'some-extension-action',
+    labelKey: 'plugin-examples.table-action-one',
+    icon:     'icon-pipeline',
+    enabled(ctx: any) {
+      return true;
+    },
+    invoke(opts: ActionOpts, values: any[]) {
+      console.log('table action executed 1', this, opts, values);
+    }
+  }
+);
+```
+
+Inline and bulkable action (appears in both the row menu and the bulk action bar):
+
+```typescript
+import { ActionLocation } from '@shell/core/types';
+import { ActionOpts } from '@shell/core/types';
+
+plugin.addAction(
+  ActionLocation.TABLE,
+  { resource: ['catalog.cattle.io.clusterrepo'] },
+  {
+    label:    'some-bulkable-action',
+    labelKey: 'plugin-examples.table-action-two',
+    svg:      require('@pkg/test-features/icons/rancher-desktop.svg'),
+    multiple: true,
+    enabled(ctx: any) {
+      return true;
+    },
+    invoke(opts: ActionOpts, values: any[]) {
+      console.log('table action executed 2', this);
+      console.log(opts);
+      console.log(values);
+    },
+  }
+);
+```
+
+<Note>
+  The `multiple: true` flag makes an action appear in both the per-row action menu and the bulk selection toolbar. Without it the action only appears inline for individual rows.
+</Note>

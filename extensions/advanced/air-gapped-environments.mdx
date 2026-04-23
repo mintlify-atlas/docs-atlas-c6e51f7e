@@ -1,0 +1,100 @@
+---
+title: "Deploy Extensions in Air-Gapped Rancher Environments"
+description: "Build and import Extension Catalog Images (ECIs) to load Rancher extensions in air-gapped clusters without internet access to GitHub or public registries."
+---
+
+In air-gapped Rancher deployments with no internet access, extensions cannot be pulled from public Helm repositories or GitHub Pages. Instead, you package your extension as an **Extension Catalog Image (ECI)** — a container image containing the extension's built assets — and host it in a registry accessible from your private cluster.
+
+The ECI is a hardened SLE BCI image running NGINX that serves the minified extension files. The [ui-plugin-operator](https://github.com/rancher/ui-plugin-operator) reads these files to load the extension into the Rancher Dashboard.
+
+## Prerequisites
+
+Before building an ECI, ensure you have:
+
+- Your extension bundled and tested (see [Getting Started](/extensions/getting-started))
+- A container registry accessible from your air-gapped cluster
+- Any registry authentication secrets created in the `cattle-ui-plugin-system` namespace
+
+## Building the Extension Catalog Image
+
+<Tabs>
+  <Tab title="GitHub Workflow (recommended)">
+    If your extension is hosted on GitHub, the provided workflow automatically builds and publishes an ECI to the [GitHub Container Registry](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry) (`ghcr.io`) on every tagged release.
+
+    Once published, pull the image from a machine that has access to both `ghcr.io` and your private registry:
+
+    ```bash
+    docker pull ghcr.io/<ORGANIZATION>/ui-extension-<REPO>:<TAG>
+    ```
+
+    Re-tag and push it to your private registry:
+
+    ```bash
+    docker tag ghcr.io/<ORGANIZATION>/ui-extension-<REPO>:<TAG> \
+      <MY_REGISTRY>/<ORGANIZATION>/ui-extension-<REPO>:<TAG>
+
+    docker push <MY_REGISTRY>/<ORGANIZATION>/ui-extension-<REPO>:<TAG>
+    ```
+  </Tab>
+  <Tab title="Manual Build">
+    Build prerequisites:
+
+    - `make`, `docker`, `go`
+    - Node.js (≥ 12.0.0, < 17.0.0), `yarn`
+    - `jq`, `yq` (≥ 4.0.0), `helm` (≥ 3.0.0)
+
+    Run the build and push in one command:
+
+    ```bash
+    yarn publish-pkgs -cp -r <REGISTRY> -o <ORGANIZATION>
+    ```
+
+    | Flag | Description |
+    |------|-------------|
+    | `-c` | Build as container image (ECI mode) |
+    | `-p` | Push the built image to the registry |
+    | `-r <registry>` | Target container registry hostname |
+    | `-o <organization>` | Registry organization/namespace |
+  </Tab>
+</Tabs>
+
+## Importing the ECI into Rancher
+
+Once the image is in a registry reachable from your cluster:
+
+<Steps>
+  <Step title="Open Extension Catalog management">
+    In Rancher, navigate to the **Extensions** page (hamburger menu → Extensions). Open the action menu (⋮) in the top right and select **Manage Extension Catalog**.
+  </Step>
+  <Step title="Import the catalog image">
+    Click **Import Extension Catalog**. In the dialog, enter your Catalog Image Reference URI:
+
+    ```
+    <MY_REGISTRY>/<ORGANIZATION>/ui-extension-<REPO>:<TAG>
+    ```
+
+    If your registry requires authentication, reference the secret you pre-created in the `cattle-ui-plugin-system` namespace.
+
+    <Note>
+    If no registry is included in the URI, it defaults to `hub.docker.io`. If no version tag is provided, it defaults to `latest`.
+    </Note>
+  </Step>
+  <Step title="Install the extension">
+    Navigate back to the **Extensions** page. Your extension now appears under the **Available** tab and can be installed like any other extension.
+  </Step>
+</Steps>
+
+<Warning>
+Registry pull secrets **must** exist in the `cattle-ui-plugin-system` namespace. Secrets in other namespaces will not be found by the ui-plugin-operator.
+</Warning>
+
+## Related pages
+
+<CardGroup cols={2}>
+  <Card title="Publishing extensions" icon="cloud-arrow-up" href="/extensions/publishing">
+    Publish extensions as Helm charts for non-air-gapped environments.
+  </Card>
+  <Card title="Extension hooks" icon="webhook" href="/extensions/advanced/hooks">
+    React to cluster navigation and login events in your extension.
+  </Card>
+</CardGroup>

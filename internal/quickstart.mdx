@@ -1,0 +1,193 @@
+---
+title: 'Set up a Rancher Dashboard Development Environment'
+description: 'Install Node.js 20 and yarn, clone the repo, run yarn install, and start the dev server pointing at your Rancher backend to begin contributing.'
+---
+
+Getting the dashboard running locally requires Node.js, yarn, and access to a running Rancher backend. The dev server proxies all API requests to that backend, so the dashboard itself does not need to manage any cluster state. The steps below get you from a fresh checkout to a working UI in a few minutes.
+
+<Warning>
+  Development is supported on **macOS and Linux** only. Windows is not currently supported.
+</Warning>
+
+## Prerequisites
+
+- **Node.js 20** — later versions are not currently supported. Use [nvm](https://github.com/nvm-sh/nvm) to manage Node versions. The repo's `.nvmrc` pins the correct version.
+- **yarn** — the project uses yarn workspaces. Install it globally once via npm.
+- **A running Rancher instance** — the dev server must proxy to a live Rancher backend. See [Installing Rancher](#installing-rancher) below if you don't have one.
+
+<CodeGroup>
+```bash install yarn
+npm install --global yarn
+```
+
+```bash pin Node version with nvm
+nvm install
+nvm use
+```
+</CodeGroup>
+
+## Setup and run
+
+<Steps>
+  <Step title="Clone the repository">
+    ```bash
+    git clone https://github.com/rancher/dashboard.git
+    cd dashboard
+    ```
+  </Step>
+
+  <Step title="Install dependencies">
+    Use the frozen lockfile to ensure versions match the checked-in `yarn.lock`:
+
+    ```bash
+    yarn install
+    ```
+
+    If you are running in a CI environment, prefer the dedicated script:
+
+    ```bash
+    yarn install:ci
+    ```
+  </Step>
+
+  <Step title="Start the development server">
+    Set the `API` environment variable to the URL of your Rancher backend, then run the dev command:
+
+    <CodeGroup>
+    ```bash inline variable
+    API=https://your-rancher yarn dev
+    ```
+
+    ```bash using a .env file
+    # Create a .env file at the project root:
+    # API=https://your-rancher
+
+    yarn dev
+    ```
+    </CodeGroup>
+
+    <Note>
+      The `API` variable must point to a fully running Rancher server — for example, `https://localhost` if Rancher is running in Docker on the same machine. The dashboard will not start API-less.
+    </Note>
+
+    The dashboard will be available at **https://127.0.0.1:8005**. The dev server includes hot module replacement, so code changes reload the browser automatically.
+  </Step>
+
+  <Step title="Open the dashboard">
+    Navigate to [https://127.0.0.1:8005](https://127.0.0.1:8005) in your browser. Accept the self-signed certificate warning — this is expected in development.
+
+    Log in using the credentials configured on your Rancher backend.
+  </Step>
+</Steps>
+
+## Installing Rancher locally
+
+The quickest way to get a local Rancher backend for development is to run it in Docker. The dashboard provides helper scripts:
+
+```bash
+# Start a local Rancher container (default password: "password")
+yarn docker:local:start
+
+# Stop and remove the container
+yarn docker:local:stop
+```
+
+Alternatively, run it manually:
+
+```bash
+sudo docker run -d \
+  --restart=unless-stopped \
+  -p 80:80 -p 443:443 \
+  --privileged \
+  -e CATTLE_BOOTSTRAP_PASSWORD=OPTIONAL_PASSWORD_HERE \
+  rancher/rancher:head
+```
+
+<Tip>
+  Use the `head` image tag to get the most recent pre-release version of Rancher that matches the `master` branch of the dashboard.
+</Tip>
+
+Once Rancher is running, its URL (e.g. `https://localhost`) is the value you pass to `API`.
+
+## Building for production
+
+```bash
+yarn build
+```
+
+This bundles the application into the `dist/` directory using Vue CLI. The build uses `NODE_OPTIONS=--max_old_space_size=4096` internally to avoid memory exhaustion on large builds. The output is what gets shipped inside the Rancher Docker image.
+
+## Environment variables
+
+| Variable | Required | Description |
+|---|---|---|
+| `API` | Yes (dev) | URL of the Rancher backend the dev server proxies to (e.g. `https://localhost`) |
+| `NODE_ENV` | No | Set to `dev` automatically by `yarn dev`. Controls dev-specific behaviour in the app. |
+| `NODE_OPTIONS` | No | Passed to Node for memory limits. Build scripts set this automatically. |
+| `TEST_BASE_URL` | E2E only | Dashboard URL for Cypress (defaults to `https://localhost:8005`) |
+| `TEST_USERNAME` | E2E only | Login username for E2E tests (defaults to `admin`) |
+| `TEST_PASSWORD` | E2E only | Login password for E2E tests |
+
+## Common scripts
+
+These are the most frequently used scripts from `package.json`:
+
+| Script | Command | What it does |
+|---|---|---|
+| `dev` | `yarn dev` | Start dev server with hot reload |
+| `build` | `yarn build` | Production build to `dist/` |
+| `lint` | `yarn lint` | Run ESLint (zero warnings enforced) |
+| `test:ci` | `yarn test:ci` | Run all Jest unit tests with coverage |
+| `cy:e2e` | `yarn cy:e2e` | Open Cypress interactive mode |
+| `cy:run` | `yarn cy:run` | Run Cypress tests headlessly |
+| `storybook` | `yarn storybook` | Start Storybook component explorer |
+| `clean` | `yarn clean` | Remove `node_modules/.cache` |
+
+## Troubleshooting
+
+<AccordionGroup>
+  <Accordion title="Error: ERR_OSSL_EVP_UNSUPPORTED">
+    If `yarn dev` fails with:
+
+    ```
+    Error: error:0308010C:digital envelope routines::unsupported
+    ```
+
+    This happens when a Node.js version newer than what the build tooling expects is used without the legacy OpenSSL flag. Force the legacy provider:
+
+    ```bash
+    export NODE_OPTIONS=--openssl-legacy-provider
+    yarn dev
+    ```
+
+    This will be resolved once the build tooling is updated to support newer Node versions.
+  </Accordion>
+
+  <Accordion title="Multiple 'Could not freeze' errors in yarn dev output">
+    This is caused by a corrupted build cache. Stop the dev server and clean the cache:
+
+    ```bash
+    yarn clean
+    yarn dev
+    ```
+  </Accordion>
+
+  <Accordion title="Dashboard shows a blank page or fails to connect">
+    Check that:
+    1. The Rancher backend is accessible at the URL you set in `API`.
+    2. Your browser trusts the self-signed certificate — visit the `API` URL directly and accept the warning.
+    3. You are not behind a VPN or proxy that blocks the connection.
+  </Accordion>
+
+  <Accordion title="yarn install fails with lockfile error">
+    The `yarn install` command will fail if `package.json` and `yarn.lock` are out of sync. Do not run `yarn add` directly — use the project's wrapper scripts instead:
+
+    ```bash
+    # Add a dependency
+    yarn add:no-lock <package-name>
+
+    # Upgrade a dependency
+    yarn upgrade:no-lock <package-name>
+    ```
+  </Accordion>
+</AccordionGroup>

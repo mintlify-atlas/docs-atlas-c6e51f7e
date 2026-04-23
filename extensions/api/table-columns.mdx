@@ -1,0 +1,156 @@
+---
+title: "Extensions API: addTableColumn for Resource Tables"
+description: "Add columns to resource tables using addTableColumn, with control over value extraction, formatter components, sort behavior, and column weight in extensions."
+---
+
+The `addTableColumn` method inserts an extra column into any `ResourceTable`-based list view in Rancher Dashboard. You control the column's label, value source, display formatter, sort behavior, and position.
+
+## addTableColumn
+
+Available from Rancher v2.7.2.
+
+```typescript
+plugin.addTableColumn(
+  where: string,
+  when: LocationConfig,
+  column: TableColumn,
+  paginationColumn?: PaginationTableColumn  // available from v2.13.0
+);
+```
+
+<ParamField path="body.where" type="string" required>
+  Location constant. Currently only `TableColumnLocation.RESOURCE` is supported.
+</ParamField>
+
+<ParamField path="body.when" type="LocationConfig" required>
+  Conditions controlling which resource tables receive the column. Filter by `resource`, `product`, `cluster`, and other `LocationConfig` fields. See the [overview](/extensions/api/overview#locationconfig-fields) for all options.
+</ParamField>
+
+<ParamField path="body.column" type="TableColumn" required>
+  Column configuration object. See [column options](#column-options) below.
+</ParamField>
+
+<ParamField path="body.paginationColumn" type="PaginationTableColumn">
+  Optional additional configuration to support the column when server-side pagination is enabled. Available from Rancher v2.13.0.
+</ParamField>
+
+---
+
+## TableColumnLocation values
+
+| Constant | Since | Description |
+|---|---|---|
+| `TableColumnLocation.RESOURCE` | v2.7.2 | Adds a column to a resource list view table |
+
+---
+
+## Column options
+
+<ParamField path="body.name" type="string" required>
+  Column header label.
+</ParamField>
+
+<ParamField path="body.labelKey" type="string">
+  Translation key for the column header. Supersedes `name` when both are set.
+</ParamField>
+
+<ParamField path="body.weight" type="number">
+  Available from Rancher v2.14.0. Controls the column's position in the table. Position `0` is the first column. By default, new columns are inserted just before the `Age` column.
+</ParamField>
+
+<ParamField path="body.value" type="string">
+  Dot-notation path to the property on the row object to display, e.g. `'metadata.labels.app'`.
+</ParamField>
+
+<ParamField path="body.getValue" type="Function">
+  Function that receives the row object and returns the cell value. Supersedes `value` when both are set. Use this for computed or transformed values.
+</ParamField>
+
+<ParamField path="body.width" type="number">
+  Column width in pixels. Optional; omit to let the table size the column automatically.
+</ParamField>
+
+<ParamField path="body.sort" type="boolean | string | string[]">
+  Object property paths used to sort the table by this column. Pass `true` to use the `value` path, a string for a single property, or an array for multi-key sorting.
+</ParamField>
+
+<ParamField path="body.search" type="boolean | string | string[]">
+  Object property paths used when filtering the table by search query. Same shape as `sort`.
+</ParamField>
+
+<ParamField path="body.formatter" type="string">
+  Name of a formatter component used to render the cell. The component must be placed in the extension's `formatters` folder and will be resolved by name at runtime.
+</ParamField>
+
+<ParamField path="body.formatterOpts" type="any">
+  Additional values passed to the formatter component via its `formatterOpts` prop.
+</ParamField>
+
+---
+
+## TableColumnLocation.RESOURCE
+
+Adds a column to a resource list table. The example below adds a column to the `ConfigMap` list that appends a suffix to the resource ID and positions the column at index `2`.
+
+```typescript
+import { TableColumnLocation } from '@shell/core/types';
+
+plugin.addTableColumn(
+  TableColumnLocation.RESOURCE,
+  { resource: ['configmap'] },
+  {
+    name:     'some-prop-col',
+    labelKey: 'generic.comingSoon',
+    weight:   2,
+    getValue: (row: any) => {
+      return `${ row.id }-DEMO-COL-STRING-ADDED!`;
+    },
+    width:  100,
+    sort:   ['stateSort', 'nameSort'],
+    search: ['stateSort', 'nameSort'],
+  }
+);
+```
+
+### Using a formatter component
+
+Place a Vue component named `MyFormatter.vue` in your extension's `formatters/` directory, then reference it by name:
+
+```typescript
+import { TableColumnLocation } from '@shell/core/types';
+
+plugin.addTableColumn(
+  TableColumnLocation.RESOURCE,
+  { resource: ['apps.deployment'] },
+  {
+    name:          'custom-status',
+    labelKey:      'plugin-examples.status-column',
+    getValue:      (row: any) => row.status?.readyReplicas,
+    formatter:     'MyFormatter',
+    formatterOpts: { color: 'green' },
+  }
+);
+```
+
+### Column ordering with weight
+
+From Rancher v2.14.0, the `weight` property determines a column's position. Lower values move the column left; higher values move it right. Without a `weight`, the column is inserted just before the `Age` column.
+
+```typescript
+import { TableColumnLocation } from '@shell/core/types';
+
+// Insert as the first column (position 0)
+plugin.addTableColumn(
+  TableColumnLocation.RESOURCE,
+  { resource: ['secret'] },
+  {
+    name:     'secret-type',
+    getValue: (row: any) => row.type,
+    weight:   0,
+  }
+);
+```
+
+<Note>
+  From Rancher v2.13.0 you can pass an optional fourth argument (`paginationColumn`) to declare how the column behaves when server-side pagination is active. See the [scaling and pagination docs](https://extensions.rancher.io/extensions/api/performance/scaling/lists) for details.
+</Note>

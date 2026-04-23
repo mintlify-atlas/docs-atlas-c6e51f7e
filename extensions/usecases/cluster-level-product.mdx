@@ -1,0 +1,231 @@
+---
+title: 'Build a cluster-level product extension for Rancher'
+description: 'Register a Rancher extension that appears inside a specific cluster context, scopes resources to that cluster, and uses cluster-aware routing.'
+---
+
+A cluster-level product is a Rancher extension that lives inside the context of a specific cluster. Rather than appearing in the top-level navigation, it shows up in the cluster's own side-menu — the navigation you see after selecting a cluster in Cluster Management. This makes it the right choice for tools that need to operate on or display resources within a single cluster.
+
+## What is a cluster-level product
+
+When a user selects a cluster in Rancher Dashboard, the UI switches to a cluster-scoped context and shows a side-menu with products that belong to that cluster. A cluster-level product registers itself into this context by setting `inStore: 'cluster'` in the `product()` DSL call.
+
+Because the cluster is always known at runtime, cluster-level routes carry the real cluster ID in the URL (`:cluster` is never `_`). This means every API call the product makes is automatically scoped to the selected cluster.
+
+Compare this with a [top-level product](/extensions/usecases/top-level-product), which uses `inStore: 'management'` and a blank cluster sentinel to operate above any specific cluster context.
+
+## Prerequisites
+
+- A generated Rancher extension development app. See the [getting started guide](/extensions/getting-started).
+- Familiarity with Vue Router and TypeScript.
+
+## Walkthrough
+
+<Steps>
+  <Step title="Create index.ts">
+    The entry file is identical in structure to a top-level product. It imports types, attaches metadata, registers the product, and adds routes.
+
+    ```typescript
+    // ./index.ts
+    import { importTypes } from '@rancher/auto-import';
+    import { IPlugin } from '@shell/core/types';
+    import extensionRouting from './routing/extension-routing';
+
+    export default function(plugin: IPlugin) {
+      // Auto-import model, detail, edit from the folders
+      importTypes(plugin);
+
+      // Provide extension metadata from package.json
+      plugin.metadata = require('./package.json');
+
+      // Load a product
+      plugin.addProduct(require('./product'));
+
+      // Add Vue Routes
+      plugin.addRoutes(extensionRouting);
+    }
+    ```
+  </Step>
+
+  <Step title="Create product.ts">
+    The key difference from a top-level product is `inStore: 'cluster'`. This single field tells Rancher to place the product in the cluster-context navigation and to use the cluster store for data fetching.
+
+    Notice also that there is no `BLANK_CLUSTER` constant. Routes include the actual cluster ID, which Rancher injects at runtime via the `:cluster` path parameter.
+
+    ```typescript
+    // ./product.ts
+    import { IPlugin } from '@shell/core/types';
+
+    export function init($extension: IPlugin, store: any) {
+      const YOUR_PRODUCT_NAME = 'clusterLevelProduct';
+      const YOUR_K8S_RESOURCE_NAME = 'provisioning.cattle.io.cluster';
+      const CUSTOM_PAGE_NAME = 'page1';
+
+      const {
+        product,
+        configureType,
+        virtualType,
+        basicType,
+      } = $extension.DSL(store, YOUR_PRODUCT_NAME);
+
+      // inStore: 'cluster' places this product inside the cluster context
+      product({
+        icon:    'gear',
+        inStore: 'cluster',
+        weight:  100,
+        to:      {
+          name:   `c-cluster-${ YOUR_PRODUCT_NAME }-${ CUSTOM_PAGE_NAME }`,
+          params: { product: YOUR_PRODUCT_NAME },
+        },
+      });
+
+      // Map a Kubernetes resource type to a list/detail/edit page
+      configureType(YOUR_K8S_RESOURCE_NAME, {
+        displayName: 'some-custom-name-you-wish-to-assign-to-this-resource',
+        isCreatable: true,
+        isEditable:  true,
+        isRemovable: true,
+        showAge:     true,
+        showState:   true,
+        canYaml:     true,
+        customRoute: {
+          name:   `c-cluster-${ YOUR_PRODUCT_NAME }-resource`,
+          params: {
+            product:  YOUR_PRODUCT_NAME,
+            resource: YOUR_K8S_RESOURCE_NAME,
+          },
+        },
+      });
+
+      // Register a fully custom page backed by a Vue component
+      virtualType({
+        labelKey: 'some.translation.key',
+        name:     CUSTOM_PAGE_NAME,
+        route:    {
+          name:   `c-cluster-${ YOUR_PRODUCT_NAME }-${ CUSTOM_PAGE_NAME }`,
+          params: { product: YOUR_PRODUCT_NAME },
+        },
+      });
+
+      // Add both pages to the side-menu
+      basicType([YOUR_K8S_RESOURCE_NAME, CUSTOM_PAGE_NAME]);
+    }
+    ```
+
+    ### Key differences from a top-level product
+
+    | | Top-level product | Cluster-level product |
+    |---|---|---|
+    | `inStore` | `'management'` | `'cluster'` |
+    | Cluster in routes | `BLANK_CLUSTER` (`'_'`) | Real cluster ID from URL |
+    | Route name prefix | `{PRODUCT}-c-cluster-` | `c-cluster-{PRODUCT}-` |
+    | Navigation location | Main slide-in menu | Cluster-context side-menu |
+    | Resource scope | All clusters (management plane) | Selected cluster only |
+  </Step>
+
+  <Step title="Define routes">
+    Cluster-level routes include `:cluster` as a live path parameter rather than a hardcoded blank value. The shell's built-in page components (`ListResource`, `CreateResource`, etc.) read this parameter and scope their API calls accordingly.
+
+    ```typescript
+    // ./routing/extension-routing.ts
+    import ListResource from '@shell/pages/c/_cluster/_product/_resource/index.vue';
+    import CreateResource from '@shell/pages/c/_cluster/_product/_resource/create.vue';
+    import ViewResource from '@shell/pages/c/_cluster/_product/_resource/_id.vue';
+    import ViewNamespacedResource from '@shell/pages/c/_cluster/_product/_resource/_namespace/_id.vue';
+    import MyCustomPage from '../pages/myCustomPage.vue';
+
+    const YOUR_PRODUCT_NAME = 'clusterLevelProduct';
+    const CUSTOM_PAGE_NAME = 'page1';
+
+    const routes = [
+      // Custom page — :cluster is provided by Rancher at runtime
+      {
+        name:      `c-cluster-${ YOUR_PRODUCT_NAME }-${ CUSTOM_PAGE_NAME }`,
+        path:      `/c/:cluster/${ YOUR_PRODUCT_NAME }/${ CUSTOM_PAGE_NAME }`,
+        component: MyCustomPage,
+        meta:      { product: YOUR_PRODUCT_NAME },
+      },
+
+      // Resource list view
+      {
+        name:      `c-cluster-${ YOUR_PRODUCT_NAME }-resource`,
+        path:      `/c/:cluster/${ YOUR_PRODUCT_NAME }/:resource`,
+        component: ListResource,
+        meta:      { product: YOUR_PRODUCT_NAME },
+      },
+
+      // Resource create view
+      {
+        name:      `c-cluster-${ YOUR_PRODUCT_NAME }-resource-create`,
+        path:      `/c/:cluster/${ YOUR_PRODUCT_NAME }/:resource/create`,
+        component: CreateResource,
+        meta:      { product: YOUR_PRODUCT_NAME },
+      },
+
+      // Resource detail/edit view
+      {
+        name:      `c-cluster-${ YOUR_PRODUCT_NAME }-resource-id`,
+        path:      `/c/:cluster/${ YOUR_PRODUCT_NAME }/:resource/:id`,
+        component: ViewResource,
+        meta:      { product: YOUR_PRODUCT_NAME },
+      },
+
+      // Namespaced resource detail view
+      {
+        name:      `c-cluster-${ YOUR_PRODUCT_NAME }-resource-namespace-id`,
+        path:      `/:cluster/${ YOUR_PRODUCT_NAME }/:resource/:namespace/:id`,
+        component: ViewNamespacedResource,
+        meta:      { product: YOUR_PRODUCT_NAME },
+      },
+    ];
+
+    export default routes;
+    ```
+
+    <Note>
+      Unlike top-level routes, cluster-level route `meta` objects do not include a hardcoded `cluster` value. The actual cluster ID is supplied by the URL parameter at runtime.
+    </Note>
+  </Step>
+
+  <Step title="Access cluster-scoped resources in a component">
+    Inside your page components, use `this.$store` with the `cluster` store context to fetch resources that belong to the currently selected cluster:
+
+    ```typescript
+    // Inside a Vue component used by the cluster-level product
+    import { defineComponent } from 'vue';
+
+    export default defineComponent({
+      async fetch() {
+        // The cluster store is already scoped to the selected cluster.
+        // Use the resource type you configured in product.ts.
+        const resources = await this.$store.dispatch('cluster/findAll', {
+          type: 'provisioning.cattle.io.cluster',
+        });
+
+        this.resources = resources;
+      },
+
+      data() {
+        return { resources: [] };
+      },
+    });
+    ```
+  </Step>
+</Steps>
+
+## Route naming convention
+
+Cluster-level product routes follow this pattern:
+
+```
+c-cluster-{PRODUCT_NAME}-{PAGE_NAME}
+```
+
+The prefix `c-cluster-` reflects that the product lives inside the `/c/:cluster/` URL namespace. The cluster segment is dynamic and filled in by Rancher when the user navigates within a cluster.
+
+## How it appears in the UI
+
+After a user selects a cluster, your product name appears in the cluster-context side-menu alongside built-in items such as Workloads, Service Discovery, and Storage. Navigating to the product shows the pages you registered with `basicType`, and all data fetched through the cluster store is automatically scoped to that cluster.
+
+## Full working example
+
+A deployable example is available in the [Rancher UI plugin examples repository](https://github.com/rancher/ui-plugin-examples). Follow the README to add it to your Rancher Dashboard instance.

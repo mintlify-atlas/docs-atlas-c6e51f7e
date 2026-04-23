@@ -1,0 +1,285 @@
+---
+title: "SCSS Architecture and Styling in Rancher Dashboard"
+description: "SCSS guide for Rancher Dashboard: CSS custom properties, variables, mixins, dark mode theming, helper classes, and component-scoped style conventions."
+
+---
+
+The Rancher Dashboard uses SCSS throughout. All global styles live under `shell/assets/styles/`, while individual components carry their own scoped styles. Understanding the architecture helps you write consistent, maintainable styles that respect theming and dark mode.
+
+## Directory structure
+
+```
+shell/assets/styles/
+├── app.scss               # Entry point — imports everything
+├── base/
+│   ├── _variables.scss    # Layout, z-index, spacing tokens
+│   ├── _color.scss        # CSS custom properties for colors
+│   ├── _color-classic.scss
+│   ├── _variables-classic.scss
+│   ├── _mixins.scss       # Reusable SCSS mixins
+│   ├── _helpers.scss      # Utility/helper classes
+│   ├── _functions.scss    # SCSS functions
+│   ├── _spacing.scss      # Spacing scale
+│   ├── _typography.scss   # Type scale and font declarations
+│   └── _basic.scss        # Base element resets
+├── themes/
+│   ├── _dark.scss         # Dark theme overrides
+│   ├── _light.scss        # Light theme overrides
+│   ├── _modern.scss
+│   ├── _suse.scss
+│   └── _csp.scss
+├── global/                # Global component and layout styles
+│   ├── _layout.scss
+│   ├── _table.scss
+│   ├── _form.scss
+│   ├── _cards.scss
+│   └── ...
+├── fonts/
+└── vendor/
+```
+
+<Tip>
+Browse `_helpers.scss` and `_mixins.scss` first. They contain the most commonly reused patterns in the codebase.
+</Tip>
+
+## Variables
+
+Global SCSS variables are defined in `shell/assets/styles/base/_variables.scss`. They cover fonts, layout dimensions, z-index layers, and spacing.
+
+```scss _variables.scss
+$header-font: 'Poppins', sans-serif;
+$body-font:   'Lato', arial, helvetica, sans-serif;
+$mono-font:   'Roboto Mono', monospace;
+
+$app-bar-collapsed-width: 70px;
+$max-width:               1440px !default;
+$input-height:            61px;
+$unlabeled-input-height:  40px;
+$footer-height:           60px;
+$column-gutter:           1.75%;
+
+$z-indexes: (
+  zero:           0,
+  default:        1,
+  overContent:    2,
+  tableGroup:     10,
+  fixedTableHeader: 11,
+  loading:        12,
+  modalOverlay:   53,
+  modalContent:   54,
+  tooltip:        57,
+);
+```
+
+Use the `z-index()` function (defined in `_functions.scss`) to reference z-index values by name instead of hardcoding numbers:
+
+```scss
+.my-overlay {
+  z-index: z-index('modalOverlay');
+}
+```
+
+Color values are **not** SCSS variables — they are CSS custom properties defined in `_color.scss` and overridden per theme. Reference them with `var()`.
+
+```scss
+.my-component {
+  color:            var(--body-text);
+  background-color: var(--body-bg);
+  border:           1px solid var(--border);
+}
+```
+
+## Mixins
+
+`shell/assets/styles/base/_mixins.scss` provides application-wide mixins. Import and use them inside any component `<style>` block or global stylesheet.
+
+<AccordionGroup>
+  <Accordion title="clearfix">
+    Clears floated children.
+
+    ```scss
+    @mixin clearfix() {
+      &:before,
+      &:after {
+        content: " ";
+        display: table;
+      }
+      &:after {
+        clear: both;
+      }
+    }
+    ```
+  </Accordion>
+
+  <Accordion title="clip — text overflow ellipsis">
+    Truncates overflowing text with an ellipsis.
+
+    ```scss
+    @mixin clip {
+      text-overflow: ellipsis;
+      overflow:      hidden;
+      white-space:   nowrap;
+      word-wrap:     break-word;
+    }
+    ```
+  </Accordion>
+
+  <Accordion title="no-select — disable text selection">
+    ```scss
+    @mixin no-select {
+      -webkit-user-select: none;
+      -moz-user-select:    none;
+      -ms-user-select:     none;
+      user-select:         none;
+    }
+    ```
+  </Accordion>
+
+  <Accordion title="bordered-section">
+    Adds a bottom border and spacing, useful for separating form sections.
+
+    ```scss
+    @mixin bordered-section {
+      border-bottom:  1px solid var(--border);
+      margin-bottom:  20px;
+      padding-bottom: 20px;
+    }
+    ```
+  </Accordion>
+
+  <Accordion title="hand — pointer cursor">
+    ```scss
+    @mixin hand {
+      cursor: pointer;
+      cursor: hand;
+    }
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## Helper classes
+
+`_helpers.scss` generates utility classes for margin, padding, and text-indent in 5 px steps from 0 to 50 px. The naming pattern is `{property}-{value}`.
+
+| Class | CSS |
+|-------|-----|
+| `m-0` | `margin: 0 !important` |
+| `mt-20` | `margin-top: 20px !important` |
+| `p-10` | `padding: 10px !important` |
+| `pl-15` | `padding-left: 15px !important` |
+| `in-10` | `text-indent: 10px !important` |
+
+```html
+<div class="mt-20 pl-10">...</div>
+```
+
+## Dark mode
+
+Dark mode is implemented via CSS custom properties and a theme class on the root element. The theme files in `shell/assets/styles/themes/` redefine color custom properties inside a selector such as `.theme-dark`.
+
+```scss _dark.scss (excerpt)
+.classic {
+  &.theme-dark {
+    --body-bg:    #1b1c21;
+    --body-text:  #ffffff;
+    --border:     #4a4b52;
+    --muted:      #6c6c76;
+  }
+}
+```
+
+Because styles are driven by CSS custom properties, you do **not** write separate dark-mode rules inside your component. Use `var(--token)` and the theme system handles switching automatically.
+
+<Warning>
+Never hardcode hex colors directly in component styles. Always use a CSS custom property from the theme (`var(--body-bg)`, `var(--primary)`, etc.) so that both light and dark themes work without extra effort.
+</Warning>
+
+## Component-scoped styles
+
+Every Vue component that needs styles should include a `<style lang="scss" scoped>` block. The `scoped` attribute ensures styles only affect that component's DOM and do not leak.
+
+The project convention is:
+
+1. `<script>` tag first
+2. `<template>` second
+3. `<style lang="scss" scoped>` last
+
+```vue MyComponent.vue
+<script>
+export default {
+  name: 'MyComponent',
+};
+</script>
+
+<template>
+  <div class="my-component">
+    <span class="my-component__label">Hello</span>
+  </div>
+</template>
+
+<style lang="scss" scoped>
+.my-component {
+  display: flex;
+  align-items: center;
+  border: 1px solid var(--border);
+
+  &__label {
+    color: var(--body-text);
+    @include clip;
+  }
+}
+</style>
+```
+
+## Naming conventions
+
+Use BEM-style class names for component-scoped styles. Keep names lowercase and hyphenated.
+
+<CodeGroup>
+
+```scss Do — BEM with CSS custom properties
+.resource-card {
+  background: var(--body-bg);
+  border:     1px solid var(--border);
+
+  &__title {
+    font-weight: 600;
+    color: var(--body-text);
+  }
+
+  &--active {
+    border-color: var(--primary);
+  }
+}
+```
+
+```scss Don't — hardcoded colors and non-BEM names
+.resourceCard {
+  background: #ffffff;  /* breaks dark mode */
+  border: 1px solid #ccc;
+}
+
+.resourceCardTitle {    /* camelCase — avoid */
+  font-weight: 600;
+  color: #333;
+}
+```
+
+</CodeGroup>
+
+## Dates and loading states
+
+Two common patterns to be aware of:
+
+**Dates** — always use the `/components/formatter/Date.vue` formatter to render dates. It respects the user's locale and date format settings. Do not format dates manually with string concatenation.
+
+**Loading states** — when a component uses `async fetch`, gate the template on `$fetchState.pending`. For page-level components, use the `Loading` component:
+
+```html
+<template>
+  <Loading v-if="$fetchState.pending" />
+  <div v-else>
+    <!-- page content -->
+  </div>
+</template>
+```

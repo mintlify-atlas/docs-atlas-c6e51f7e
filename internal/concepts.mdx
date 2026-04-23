@@ -1,0 +1,221 @@
+---
+title: 'Core Concepts Every Rancher Dashboard Developer Should Know'
+description: 'Products, API stores, resource models, and the list/detail/edit view pattern — the mental model behind Rancher Dashboard development.'
+---
+
+Before reading code or filing pull requests, it pays to understand the conceptual building blocks of the Rancher Dashboard. This page covers the ideas that recur throughout the codebase — not Kubernetes concepts, but dashboard-specific patterns that govern how the UI is structured, how data flows, and how features are organised.
+
+## The two API stores: Steve and Norman
+
+The dashboard communicates with Rancher through two distinct APIs, each with its own Vuex store module.
+
+### Steve (`/v1`)
+
+Steve is the **current** Rancher API. It serves standard Kubernetes resources and Rancher-specific resources through a single, uniform endpoint at `/v1`. The Steve store is the default data source for most of the dashboard.
+
+- Resources fetched through Steve are instances of `SteveModel` (from `shell/plugins/steve/steve-class`).
+- The Steve store supports WebSocket watches, so resource lists stay live without polling.
+- `v1/counts` provides per-type, per-namespace resource counts that drive the side navigation badges.
+
+### Norman (`/v3`)
+
+Norman is the **older** Rancher API. It is still used for authentication-related resources — users, auth providers, tokens, and similar objects — where the data shape does not map cleanly to Kubernetes resources.
+
+- Resources fetched through Norman are instances of `NormanModel`.
+- Most Norman resources have non-standard field layouts (e.g. `name` and `description` at the top level rather than inside `metadata`).
+
+<Note>
+  When adding a new feature, prefer the Steve API. Only reach for the Norman store when working with auth resources or legacy endpoints that have no Steve equivalent.
+</Note>
+
+### Hybrid resources
+
+A third class, `HybridModel`, handles Rancher-defined resources accessed through Steve but with non-standard field layouts (primarily `management.cattle.io.*` resources). These are accessed at `/v1` but behave differently from pure Kubernetes objects.
+
+### Store locations
+
+Store modules live in `shell/store/`. New stores are registered in `shell/nuxt/store.js`:
+
+```js
+// shell/nuxt/store.js
+resolveStoreModules(require('../store/i18n.js'), 'i18n.js')
+resolveStoreModules(require('../store/catalog.js'), 'catalog.js')
+// ...
+```
+
+The `type-map` store module is especially important — it holds all product configuration, navigation state, and resource type settings.
+
+## Products and navigation
+
+A **product** is a top-level feature area of the Rancher UI, accessed from the header menu in the top-left corner. Examples include Cluster Explorer, Cluster Management, Fleet, and Harvester.
+
+Each product is defined by a config file in `shell/config/product/` (or directly under `config/` in an extension). The config uses a set of functions to control what appears in the side navigation and how resources are displayed:
+
+| Function | Purpose |
+|---|---|
+| `product(options)` | Registers the product, sets its store and display options |
+| `basicType()` | Resource types always shown in the nav, even when the count is 0 |
+| `headers()` | Column definitions for the resource list table |
+| `configureType()` | Toggles display options for a specific type |
+| `mapGroup()` | Maps Kubernetes API group names to human-readable labels |
+| `weightGroup()` / `weightType()` | Controls ordering of groups and types in the nav |
+
+The side navigation is built by the `getTree` function in `shell/store/type-map.js`, which reads these settings and the live resource counts from Steve's `v1/counts` endpoint.
+
+<Tip>
+  Read `shell/store/type-map.js` to understand the full set of product configuration options — the top of that file has extensive inline documentation.
+</Tip>
+
+### Virtual and spoofed types
+
+Not every nav item corresponds to a real Kubernetes resource type.
+
+- **Virtual types** add a nav item that links to a custom page with no list or detail view. Use `virtualType()` in the product config.
+- **Spoofed types** add a nav item and define a synthetic schema plus a `getInstances()` function. This lets the generic list, detail, and edit pages work as though the type were real. Spoofed types are useful for presenting non-Kubernetes data in a familiar table-based UI.
+
+## Resource models
+
+Every object returned from the Steve or Norman API is wrapped in a **model class** — a JavaScript class that extends a base class and adds computed properties, helper methods, and action definitions on top of the raw API data.
+
+The class hierarchy is:
+
+```
+Resource (base)
+├── SteveModel        — standard Steve (/v1) resources
+├── HybridModel       — Rancher-defined Steve resources with non-standard fields
+└── NormanModel       — Norman (/v3) resources
+```
+
+To add resource-specific logic, create a file in `shell/models/` (or `models/` inside an extension) named after the resource type. The file must export a default class that extends the appropriate base:
+
+```ts
+// shell/models/apps.deployment.ts
+import SteveModel from '@shell/plugins/steve/steve-class';
+
+export default class Deployment extends SteveModel {
+  get displayName(): string {
+    return this.metadata?.name ?? '(unnamed)';
+  }
+
+  get availableActions() {
+    return [
+      ...this._availableActions,
+      {
+        action:   'restart',
+        label:    'Restart',
+        icon:     'icon icon-refresh',
+        enabled:  this.canUpdate,
+      },
+    ];
+  }
+}
+```
+
+Common properties to override in models:
+
+| Property | What it controls |
+|---|---|
+| `availableActions` | Kebab menu and bulk action buttons on list views |
+| `canDelete` | Whether the current user can delete this resource |
+| `detailLocation` | Route used for the resource's detail view |
+
+<Note>
+  Model files in an extension's `models/` directory override shell models of the same name **across the entire application**. Scope model customisations carefully to avoid unintended side effects.
+</Note>
+
+## The list / detail / edit view pattern
+
+Most resource types in the dashboard share a standard three-page pattern. These pages are defined in the product config and routed by the Vue Router, with fallback to generic implementations when no custom component exists.
+
+<Tabs>
+  <Tab title="List view">
+    The list view shows a table of all instances of a resource type. It lives in `shell/list/` and is nested inside `ResourceList`.
+
+    The default list requires no custom component — the product config's `headers()` call is enough to define columns. A custom list component is created when you need to:
+    - Load additional data before rendering the table
+    - Add content outside the table (e.g. a masthead action button)
+    - Customise individual cells using `ResourceTable` slots
+
+    ```html
+    <!-- Custom list: adding a custom cell -->
+    <ResourceTable ...>
+      <template #cell:workspace="{ row }">
+        <span v-if="row.metadata.namespace">{{ row.metadata.namespace }}</span>
+        <span v-else class="text-muted">&mdash;</span>
+      </template>
+    </ResourceTable>
+    ```
+  </Tab>
+
+  <Tab title="Detail view">
+    The detail view shows full information about a single resource instance. Custom detail components live in `shell/detail/` and are nested inside `ResourceDetail`.
+
+    Detail components receive these props: `value`, `mode`, `initialValue`, `liveValue`, and `realValue`.
+
+    Most detail components use `ResourceTabs` to render the standard set of tabs (Conditions, Events, Labels, etc.) alongside any resource-specific tabs:
+
+    ```html
+    <ResourceTabs :value="value" :mode="mode">
+      <Tab name="pods" label="Pods">
+        <!-- Custom tab content -->
+      </Tab>
+    </ResourceTabs>
+    ```
+  </Tab>
+
+  <Tab title="Edit view">
+    The edit view provides a form for creating or editing a resource. Custom edit components live in `shell/edit/` and are nested inside `ResourceDetail`.
+
+    Most edit components use `CruResource` as the outer wrapper, which handles save/cancel actions, error display, and YAML editing mode.
+
+    ```html
+    <CruResource :resource="value" :mode="mode" @done="done">
+      <!-- Form fields -->
+    </CruResource>
+    ```
+  </Tab>
+</Tabs>
+
+The file name of a custom list, detail, or edit component must match the **lowercase** resource type string as it appears in the URL — for example `apps.deployment` for Kubernetes Deployments. Always copy the type string from the URL rather than guessing, because capitalisation differences that go unnoticed on macOS will break the lookup on Linux.
+
+## Formatters and table columns
+
+Table column definitions are set in the product config using `headers()`. Each column definition specifies what data to show and, optionally, which **formatter component** renders the cell.
+
+```ts
+export const STATE = {
+  name:      'state',
+  labelKey:  'tableHeaders.state',
+  sort:      ['stateSort', 'nameSort'],
+  value:     'stateDisplay',
+  width:     100,
+  formatter: 'BadgeStateFormatter',
+};
+```
+
+Formatter components live in `shell/components/formatter/`. They receive `value`, `row`, and `col` props. Use them for anything beyond plain text — state badges, links, relative timestamps, and so on.
+
+## Extensions vs core shell
+
+The dashboard supports a plugin extension mechanism that allows additional UI to be loaded at runtime without rebuilding the core application. The `pkg/` directory contains **internal** Rancher extensions that are developed in this repository and bundled with the product.
+
+The key distinction for contributors:
+
+- **Core shell (`shell/`)** — changes here affect all users of every product. Follow the stricter review requirements and ensure unit tests cover the change.
+- **Internal extensions (`pkg/`)** — developed with the same extension API that third-party authors use, but shipped as part of Rancher. Changes here affect only the specific product the extension covers.
+- **External extensions** — developed in separate repositories and published independently. They use the same extension API and are documented at [extensions.rancher.io](https://extensions.rancher.io). Do not conflate external extension development with core dashboard development.
+
+<CardGroup cols={2}>
+  <Card title="Stores and state" icon="server" href="/internal/stores">
+    How Vuex store modules are structured and registered, including the type-map store.
+  </Card>
+  <Card title="Products and navigation" icon="map" href="/internal/products-and-navigation">
+    Full reference for product config functions and how the side nav is built.
+  </Card>
+  <Card title="API resources and schemas" icon="database" href="/internal/api-resources-and-schemas">
+    How the dashboard discovers available resource types from the Steve API schema.
+  </Card>
+  <Card title="Customising resources" icon="sliders" href="/internal/customising-resources">
+    Deep dive into list, detail, edit, and model customisation patterns.
+  </Card>
+</CardGroup>

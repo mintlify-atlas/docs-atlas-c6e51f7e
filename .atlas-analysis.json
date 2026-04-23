@@ -1,0 +1,130 @@
+{
+  "projectType": "frontend",
+  "projectName": "Rancher Dashboard",
+  "projectDescription": "The official Rancher UI for managing Kubernetes clusters, built with Vue.js and TypeScript, featuring a powerful extension system for third-party developers.",
+  "theme": "aspen",
+  "primaryColor": "#2454fc",
+  "lightColor": "#040404",
+  "darkColor": "#8cacd8",
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Dashboard Development",
+        "groups": [
+          {
+            "group": "Getting Started",
+            "pages": [
+              "internal/introduction",
+              "internal/quickstart",
+              "internal/concepts"
+            ]
+          },
+          {
+            "group": "Architecture",
+            "pages": [
+              "internal/directory-structure",
+              "internal/stores",
+              "internal/routes",
+              "internal/products-and-navigation"
+            ]
+          },
+          {
+            "group": "Working with Data",
+            "pages": [
+              "internal/api-resources-and-schemas",
+              "internal/kubernetes-resources-data-load",
+              "internal/forms-and-validation"
+            ]
+          },
+          {
+            "group": "UI & Theming",
+            "pages": [
+              "internal/style",
+              "internal/localization",
+              "internal/customising-resources"
+            ]
+          },
+          {
+            "group": "Testing & Contributing",
+            "pages": [
+              "internal/unit-testing",
+              "internal/e2e-testing",
+              "internal/contributing"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "Extensions",
+        "groups": [
+          {
+            "group": "Overview",
+            "pages": [
+              "extensions/introduction",
+              "extensions/getting-started",
+              "extensions/folder-structure",
+              "extensions/configuration"
+            ]
+          },
+          {
+            "group": "Extensions API",
+            "pages": [
+              "extensions/api/overview",
+              "extensions/api/actions",
+              "extensions/api/tabs",
+              "extensions/api/panels",
+              "extensions/api/table-columns",
+              "extensions/api/nav"
+            ]
+          },
+          {
+            "group": "Use Cases",
+            "pages": [
+              "extensions/usecases/top-level-product",
+              "extensions/usecases/cluster-level-product",
+              "extensions/usecases/hosted-provider"
+            ]
+          },
+          {
+            "group": "Publishing & Advanced",
+            "pages": [
+              "extensions/publishing",
+              "extensions/advanced/stores",
+              "extensions/advanced/air-gapped-environments",
+              "extensions/advanced/hooks"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Kubernetes cluster management UI built with Vue.js and TypeScript",
+    "Extension/plugin system for independently-developed third-party add-ons",
+    "Multi-cluster support across AWS (EKS/AKS/GKE) and on-prem providers",
+    "Built-in Storybook component library (rancher-components)",
+    "Vuex-based store architecture with Steve/Norman API integration",
+    "Helm chart app catalog management",
+    "Cypress E2E and Jest unit test suites",
+    "Role-based access control and auth provider integrations",
+    "Customizable resource detail, edit, and list views via extension DSL",
+    "i18n/localization support via translation files"
+  ],
+  "publicApiSurface": [
+    "plugin.addProduct(config) — Register a top-level or cluster-level product",
+    "plugin.addRoutes(routes) — Add Vue Router routes to the dashboard",
+    "plugin.addAction(where, when, options) — Add actions to header or table",
+    "plugin.addTab(where, when, options) — Add tabs to resource detail views",
+    "plugin.addPanel(where, when, options) — Add panels to resource views",
+    "plugin.addTableColumn(where, when, options) — Add columns to resource tables",
+    "plugin.addNavItem(options) — Add items to the side navigation",
+    "plugin.addStore(storeId, config) — Register a Vuex store module",
+    "plugin.addComponent(name, component) — Register a global Vue component",
+    "plugin.onNavTo(handler) — Hook into navigation events",
+    "@rancher/shell — Core npm package providing the dashboard framework",
+    "@rancher/extension — npm initializer to scaffold extension projects",
+    "IPlugin interface — TypeScript interface for extension plugin object",
+    "importTypes(plugin) — Auto-import models, detail, edit views from folders",
+    "$extension.DSL(store, productName) — Extension DSL for defining products"
+  ]
+}

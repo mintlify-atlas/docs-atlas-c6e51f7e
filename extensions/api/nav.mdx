@@ -1,0 +1,365 @@
+---
+title: "Extensions API: Navigation and Product Registration"
+description: "Register products and sidebar entries using addProduct, DSL helpers like basicType and virtualType, and the experimental product registration API in extensions."
+---
+
+Navigation in Rancher Dashboard extensions is built around the concept of a **product** — a top-level or cluster-scoped view that adds an entry to the slide-in menu and exposes its own side-menu with pages. The Extensions API provides two approaches: a DSL-based approach for full control, and an experimental higher-level API for rapid scaffolding.
+
+## plugin.addProduct
+
+Registers a product module with Rancher. Call this in your extension's `index.ts`:
+
+```typescript
+// index.ts
+import { importTypes } from '@rancher/auto-import';
+import { IPlugin } from '@shell/core/types';
+
+export default function(plugin: IPlugin) {
+  importTypes(plugin);
+  plugin.metadata = require('./package.json');
+
+  // Load a product module that exports an init() function
+  plugin.addProduct(require('./product'));
+
+  // Register Vue routes for the product's pages
+  plugin.addRoutes(require('./routing/extension-routing'));
+}
+```
+
+The module passed to `addProduct` must export an `init($extension, store)` function. Rancher calls it at the right point in its lifecycle.
+
+---
+
+## DSL helpers
+
+Inside the `init` function, call `$extension.DSL(store, productName)` to get navigation helpers:
+
+```typescript
+import { IPlugin } from '@shell/core/types';
+
+const BLANK_CLUSTER = '_';
+
+export function init($extension: IPlugin, store: any) {
+  const YOUR_PRODUCT_NAME = 'myProductName';
+
+  const {
+    product,
+    configureType,
+    virtualType,
+    basicType,
+    weightType,
+    weightGroup,
+  } = $extension.DSL(store, YOUR_PRODUCT_NAME);
+}
+```
+
+### product(options)
+
+Registers a top-level slide-in menu entry for your extension.
+
+<ParamField path="body.icon" type="string">
+  Icon name from [rancher icons](https://rancher.github.io/icons/).
+</ParamField>
+
+<ParamField path="body.svg" type="Module">
+  SVG icon module loaded with `require(...)` as an alternative to `icon`.
+</ParamField>
+
+<ParamField path="body.inStore" type="string" required>
+  Which Rancher store the product is registered on. Use `'management'` for a top-level product (visible across all clusters) or `'cluster'` for a cluster-level product (scoped to the current cluster).
+</ParamField>
+
+<ParamField path="body.weight" type="number">
+  Side-menu ordering for the product entry. Higher numbers appear higher in the menu.
+</ParamField>
+
+<ParamField path="body.to" type="object" required>
+  Vue Router route config pointing to the product's entry page. See the [Vue Router docs](https://v3.router.vuejs.org/api/#routes).
+</ParamField>
+
+### virtualType(options)
+
+Defines a custom page (a blank canvas backed by a Vue component). The page is not shown in the side-menu until you register it with `basicType`.
+
+| Key | Type | Description |
+|---|---|---|
+| `name` | String | Unique page identifier used in route names |
+| `label` | String | Side-menu label for this page |
+| `labelKey` | String | Translation key for the label. Supersedes `label` |
+| `icon` | String | Icon name |
+| `weight` | Int | Side-menu ordering within its group |
+| `route` | Vue Router route config | Route pointing to this page's Vue component |
+
+### configureType(resourceType, options)
+
+Configures how an existing Kubernetes resource type is displayed as a page.
+
+| Key | Type | Description |
+|---|---|---|
+| `displayName` | String | Custom display name for the resource |
+| `isCreatable` | Boolean | Whether the create action is available |
+| `isEditable` | Boolean | Whether the edit action is available |
+| `isRemovable` | Boolean | Whether the delete action is available |
+| `showAge` | Boolean | Show the Age column |
+| `showState` | Boolean | Show the State column |
+| `canYaml` | Boolean | Allow viewing/editing as YAML |
+| `customRoute` | Vue Router route config | Override the default resource route |
+
+### basicType(pages, group?)
+
+Registers pages as side-menu entries. Pass an array of page names (from `virtualType`) or resource type strings (from `configureType`). An optional second argument groups them under a named folder in the side-menu.
+
+```typescript
+// Root-level entries
+basicType([YOUR_K8S_RESOURCE_NAME, CUSTOM_PAGE_NAME]);
+
+// Grouped entries
+basicType([YOUR_K8S_RESOURCE_NAME, CUSTOM_PAGE_NAME], 'my-custom-group-name');
+```
+
+### weightType(name, weight, true) and weightGroup(name, weight, true)
+
+Control the ordering of individual pages and groups within the side-menu. The third argument must always be `true`.
+
+```typescript
+weightType(CUSTOM_PAGE_NAME_1, 2, true);  // higher weight = higher in menu
+weightType(CUSTOM_PAGE_NAME_2, 1, true);
+weightGroup('myAdvancedGroup', 1001, true); // above the implicit 'root' group (default weight 1000)
+```
+
+---
+
+## Full DSL example
+
+This example registers a top-level product with one resource page and one custom page, groups them, and applies custom ordering:
+
+```typescript
+import { IPlugin } from '@shell/core/types';
+
+const BLANK_CLUSTER = '_';
+
+export function init($extension: IPlugin, store: any) {
+  const YOUR_PRODUCT_NAME    = 'myProductName';
+  const YOUR_K8S_RESOURCE    = 'provisioning.cattle.io.cluster';
+  const CUSTOM_PAGE_NAME     = 'page1';
+
+  const {
+    product,
+    configureType,
+    virtualType,
+    basicType,
+    weightType,
+    weightGroup,
+  } = $extension.DSL(store, YOUR_PRODUCT_NAME);
+
+  // Register the product (top-level slide-in menu entry)
+  product({
+    icon:    'gear',
+    inStore: 'management',
+    weight:  100,
+    to: {
+      name:   `${ YOUR_PRODUCT_NAME }-c-cluster-${ CUSTOM_PAGE_NAME }`,
+      params: { product: YOUR_PRODUCT_NAME, cluster: BLANK_CLUSTER }
+    }
+  });
+
+  // Configure a Kubernetes resource page
+  configureType(YOUR_K8S_RESOURCE, {
+    displayName: 'My Clusters',
+    isCreatable: true,
+    isEditable:  true,
+    isRemovable: true,
+    showAge:     true,
+    showState:   true,
+    canYaml:     true,
+    customRoute: {
+      name:   `${ YOUR_PRODUCT_NAME }-c-cluster-resource`,
+      params: { product: YOUR_PRODUCT_NAME, cluster: BLANK_CLUSTER, resource: YOUR_K8S_RESOURCE }
+    }
+  });
+
+  // Define a custom page
+  virtualType({
+    labelKey: 'some.translation.key',
+    name:     CUSTOM_PAGE_NAME,
+    route: {
+      name:   `${ YOUR_PRODUCT_NAME }-c-cluster-${ CUSTOM_PAGE_NAME }`,
+      params: { product: YOUR_PRODUCT_NAME, cluster: BLANK_CLUSTER }
+    }
+  });
+
+  // Register both pages as a named side-menu group
+  basicType([YOUR_K8S_RESOURCE, CUSTOM_PAGE_NAME], 'myGroup');
+
+  // Order items inside the group (higher = higher in menu)
+  weightType(CUSTOM_PAGE_NAME, 2, true);
+  weightType(YOUR_K8S_RESOURCE, 1, true);
+  weightGroup('myGroup', 1001, true);
+}
+```
+
+---
+
+## Experimental product registration API
+
+Available from recent Rancher versions. This API abstracts away manual route and DSL configuration.
+
+<Warning>
+  This API is experimental and may change in future releases.
+</Warning>
+
+### addProduct(productName)
+
+Quickest way to scaffold a product. Registers a product with a default empty page:
+
+```typescript
+extension.addProduct('my-first-product');
+```
+
+### addProduct(product, config)
+
+Register a product with custom pages and side-menu navigation:
+
+```typescript
+import { importTypes } from '@rancher/auto-import';
+import { IPlugin } from '@shell/core/types';
+import { ProductMetadata, ProductChildCustomPage } from '@shell/core/plugin-types';
+
+export default function(extension: IPlugin) {
+  importTypes(extension);
+  extension.metadata = require('./package.json');
+
+  const overviewPage: ProductChildCustomPage = {
+    name:      'overview',
+    label:     'Overview',
+    component: () => import('./pages/OverviewPage.vue'),
+    weight:    2,
+  };
+
+  const settingsPage: ProductChildCustomPage = {
+    name:      'settings',
+    label:     'Settings',
+    component: () => import('./pages/SettingsPage.vue'),
+    weight:    1,
+  };
+
+  const product: ProductMetadata = {
+    name:  'my-app',
+    label: 'My App',
+    icon:  'gear',
+  };
+
+  extension.addProduct(product, [overviewPage, settingsPage]);
+}
+```
+
+### addProduct(product) — single page product
+
+A product with no side-menu, rendering one Vue component for the entire view:
+
+```typescript
+import { ProductSinglePage } from '@shell/core/plugin-types';
+
+const product: ProductSinglePage = {
+  name:      'my-dashboard',
+  label:     'My Dashboard',
+  icon:      'globe',
+  component: () => import('./pages/DashboardPage.vue')
+};
+
+extension.addProduct(product);
+```
+
+### extendProduct(product, config)
+
+Add pages to one of Rancher Dashboard's built-in products without creating a new product entry:
+
+```typescript
+import { ProductChildCustomPage } from '@shell/core/plugin-types';
+
+const customPage: ProductChildCustomPage = {
+  name:      'my-custom-view',
+  label:     'My Custom View',
+  component: () => import('./pages/MyCustomView.vue'),
+};
+
+extension.extendProduct('explorer', [customPage]);
+```
+
+Available target products:
+
+| Name | Description |
+|---|---|
+| `'explorer'` | Cluster Explorer |
+| `'manager'` | Cluster Management |
+| `'settings'` | Global Settings |
+| `'auth'` | Authentication and API Keys |
+
+### Type reference
+
+All types are importable from `@shell/core/plugin-types`:
+
+```typescript
+import {
+  ProductMetadata,
+  ProductSinglePage,
+  ProductChildCustomPage,
+  ProductChildResourcePage,
+  ProductChildPage,
+  ProductChildGroup,
+  StandardProductName,
+} from '@shell/core/plugin-types';
+```
+
+**`ProductMetadata`**
+
+| Property | Type | Required | Description |
+|---|---|---|---|
+| `name` | `string` | Yes | Unique product identifier |
+| `label` | `string` | Yes* | Display label |
+| `labelKey` | `string` | Yes* | Translation key (either `label` or `labelKey` is required) |
+| `icon` | `string` | No | Icon name. Defaults to `'extension'` |
+| `weight` | `number` | No | Side-menu ordering (higher = higher in menu) |
+| `showClusterSwitcher` | `boolean` | No | Show the cluster switcher in navigation |
+| `showNamespaceFilter` | `boolean` | No | Show the namespace filter in the header |
+
+**`ProductChildCustomPage`**
+
+| Property | Type | Required | Description |
+|---|---|---|---|
+| `name` | `string` | Yes | Unique page identifier |
+| `label` | `string` | Yes* | Display label |
+| `labelKey` | `string` | Yes* | Translation key |
+| `component` | `RouteComponent` | Yes | Vue component to render |
+| `weight` | `number` | No | Side-menu ordering |
+
+**`ProductChildResourcePage`**
+
+| Property | Type | Required | Description |
+|---|---|---|---|
+| `type` | `string` | Yes | Kubernetes resource type, e.g. `'provisioning.cattle.io.cluster'` |
+| `weight` | `number` | No | Side-menu ordering |
+| `config` | `ConfigureTypeConfiguration` | No | Resource display options |
+
+**`ProductChildGroup`**
+
+| Property | Type | Required | Description |
+|---|---|---|---|
+| `name` | `string` | Yes | Unique group identifier |
+| `label` | `string` | Yes* | Display label |
+| `labelKey` | `string` | Yes* | Translation key |
+| `children` | `ProductChild[]` | Yes | Pages or nested groups |
+| `component` | `RouteComponent` | No | Optional component for the group's own landing page |
+| `weight` | `number` | No | Side-menu ordering |
+
+---
+
+## Side-menu label customization
+
+The side-menu entry label for a product is derived from the translation key `product.<productId>`. If no translation is found, the product ID is displayed with its first letter capitalized. To override it, add this to your extension's localization file:
+
+```yaml
+# ./pkg/<extension-name>/l10n/en-us.yaml
+product:
+  myProduct: My Product
+```

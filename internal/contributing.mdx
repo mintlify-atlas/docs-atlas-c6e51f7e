@@ -1,0 +1,237 @@
+---
+title: 'How to Contribute to the Rancher Dashboard Project'
+description: 'Fork the repo, follow branch and commit conventions, open a pull request, pass CI, get a review, and use the backport bot to ship fixes to older releases.'
+---
+
+Contributing to the Rancher Dashboard follows a standard GitHub fork-and-PR workflow. This page covers the branching strategy, commit message rules, pull request requirements, code style expectations, and how to get fixes into older releases via the backport bot.
+
+## Overview
+
+<CardGroup cols={2}>
+  <Card title="Branch strategy" icon="git-branch">
+    Work in `master` for the next minor release. Use `release-X` branches for backports to already-shipped versions.
+  </Card>
+  <Card title="Commit messages" icon="message-square">
+    Follow the Chris Beams seven rules for well-structured Git commit messages.
+  </Card>
+  <Card title="Pull requests" icon="git-pull-request">
+    PRs must come from a fork, link to the resolving issue, pass all CI gates, and receive at least one team approval.
+  </Card>
+  <Card title="Backports" icon="arrow-left-right">
+    Use the backport bot to cherry-pick merged PRs into older release branches without manual cherry-picks.
+  </Card>
+</CardGroup>
+
+## Setting up your fork
+
+<Steps>
+  <Step title="Fork the repository">
+    Click **Fork** on [github.com/rancher/dashboard](https://github.com/rancher/dashboard) to create your own copy. All pull requests must come from a fork — direct pushes to the upstream repository are not permitted.
+  </Step>
+  <Step title="Clone your fork and add the upstream remote">
+    ```bash
+    git clone https://github.com/<your-username>/dashboard.git
+    cd dashboard
+    git remote add upstream https://github.com/rancher/dashboard.git
+    ```
+  </Step>
+  <Step title="Install dependencies">
+    ```bash
+    yarn install --frozen-lockfile
+    ```
+
+    <Warning>
+    Do not use `yarn add` or `yarn upgrade` directly. Use the project wrappers instead:
+
+    - Add a dependency: `yarn run add:no-lock <package>`
+    - Upgrade a dependency: `yarn run upgrade:no-lock <package>`
+
+    This keeps the `yarn.lock` file in a consistent state for all contributors.
+    </Warning>
+  </Step>
+  <Step title="Check out the correct base branch">
+    All work must first land in `master`. Determine the correct base branch from the milestone of the issue you are resolving:
+
+    | Milestone | Base branch |
+    |---|---|
+    | Latest unreleased minor | `master` |
+    | Released minor (e.g. v2.14) | `release-2.14` |
+
+    ```bash
+    git fetch upstream
+    git checkout upstream/master -b issue-<issueNumber>
+    ```
+  </Step>
+</Steps>
+
+## Branch naming
+
+Name your branch after the GitHub issue number you are resolving:
+
+```
+issue-1234
+```
+
+This convention makes it easy to trace branches back to their motivating issues and is understood by the CI labelling system.
+
+## Commit messages
+
+Follow the [Chris Beams seven rules](http://chris.beams.io/posts/git-commit/) for every commit:
+
+<AccordionGroup>
+  <Accordion title="1. Separate subject from body with a blank line">
+    The first line is the subject. If you need more detail, add a blank line and then a body paragraph.
+  </Accordion>
+  <Accordion title="2. Limit the subject line to 50 characters">
+    This ensures the subject displays cleanly in `git log --oneline` and GitHub's commit list.
+  </Accordion>
+  <Accordion title="3. Capitalise the subject line">
+    Start with an uppercase letter: `Fix cluster list pagination` not `fix cluster list pagination`.
+  </Accordion>
+  <Accordion title="4. Do not end the subject line with a period">
+    `Add retry logic` — no trailing period.
+  </Accordion>
+  <Accordion title="5. Use the imperative mood in the subject line">
+    Write as if completing the sentence "If applied, this commit will…": `Refactor auth store`, `Add unit tests for array utils`.
+  </Accordion>
+  <Accordion title="6. Wrap the body at 72 characters">
+    Hard-wrap body lines at 72 characters so `git log` output is readable in any terminal.
+  </Accordion>
+  <Accordion title="7. Use the body to explain what and why, not how">
+    The diff explains *how*. The commit message should explain *what* changed and *why* the change was necessary.
+  </Accordion>
+</AccordionGroup>
+
+**Example commit message:**
+
+```
+Fix cluster list pagination losing state on back navigation
+
+The cluster list was resetting the current page to 1 whenever the user
+navigated back from a detail view. This happened because the pagination
+state was stored in a local component ref rather than in the route query.
+
+Storing the page index in the URL query string ensures back navigation
+restores the correct page and makes the state bookmarkable.
+
+Fixes #4821
+```
+
+## Code style
+
+### Language
+
+TypeScript is the preferred language for all new logic. Avoid adding plain JavaScript files; use `.ts` or `.vue` with a `<script lang="ts">` block.
+
+### Vue components
+
+<Tabs>
+  <Tab title="Preferred patterns">
+    - Use the **Composition API** (`<script setup>` or `setup()`) for new components.
+    - Place tags in order: `<script>` → `<template>` → `<style>`.
+    - Use `<style lang="scss" scoped>` — SCSS variables live in `shell/assets/styles/`.
+    - Break large pages into smaller focused components rather than building monolithic single-file components.
+  </Tab>
+  <Tab title="What to avoid">
+    - Options API for new components (acceptable for modifications to existing Options API components).
+    - Inline styles; use SCSS classes instead.
+    - Hard-coded colour values; reference SCSS variables from `shell/assets/styles/`.
+    - Global unscoped styles in component `<style>` blocks.
+  </Tab>
+</Tabs>
+
+### Linting
+
+ESLint enforces the project's code style. Run it before committing:
+
+```bash
+yarn lint
+```
+
+After editing any `.vue`, `.ts`, or `.js` file, ESLint auto-formatting is expected to run. If your editor does not integrate ESLint, run `yarn lint --fix` to apply automatic fixes.
+
+<Note>
+The ESLint configuration is in the repository root. Do not disable rules with `eslint-disable` comments unless you have a documented reason; prefer fixing the underlying issue.
+</Note>
+
+## Pull request requirements
+
+<Steps>
+  <Step title="Reference the issue">
+    The PR description must include a line that links GitHub's issue-closing automation:
+
+    ```
+    Fixes #1234
+    ```
+
+    This automatically closes the issue when the PR is merged.
+  </Step>
+  <Step title="Complete the PR checklist">
+    GitHub will present a checklist when you open a PR. Work through every item — this typically includes confirming that tests were added or updated, documentation is current, and the change is covered by the appropriate milestone.
+  </Step>
+  <Step title="Add or update unit tests">
+    Any change to code under `shell/` must be accompanied by new or updated unit tests. See [Unit Testing](/internal/unit-testing) for conventions.
+  </Step>
+  <Step title="Wait for CI gates to pass">
+    All status checks must pass before the PR can be merged. This includes:
+
+    - ESLint
+    - TypeScript build (`yarn build`)
+    - Unit tests (`yarn test:ci`)
+    - E2E tests (unless the `ci/skip-e2e` label is applied)
+  </Step>
+  <Step title="Receive a reviewer approval">
+    At least one member of the `rancher/dashboard` team must review and approve the PR. Resolve all requested changes before requesting a re-review.
+  </Step>
+</Steps>
+
+<Warning>
+Never commit directly to `master` or any `release-X` branch. All changes must go through a pull request from a fork.
+</Warning>
+
+## Backporting to older releases
+
+The backport bot lets you ship a fix to an older release branch without manually cherry-picking commits.
+
+### From a GitHub issue
+
+Comment on the issue with:
+
+```
+/backport v2.12.2
+```
+
+### From a pull request (after merge)
+
+Comment on the merged PR with:
+
+```
+/backport v2.12.2 release-2.12
+```
+
+The bot opens a new PR targeting `release-2.12` that cherry-picks the relevant commits. The backport PR must link to a backport issue, follow the same review process as any other PR, and pass all CI gates.
+
+<Note>
+All issues must first be resolved in `master`, even if the primary target is a backport release. The fix flows: `master` → backport PR → `release-X`.
+</Note>
+
+## CI labels
+
+| Label | Effect |
+|---|---|
+| `ci/skip-e2e` | Skip E2E Cypress tests for this PR |
+| `ci/skip-e2e-cypress-dashboard` | Run E2E tests but do not record to Sorry Cypress dashboard |
+| `bot/<bot-name>` | Applied by agentic workflows to identify their PRs |
+
+## Repository structure reference
+
+| Directory | Contents |
+|---|---|
+| `shell/` | Core application logic, components, pages, store, plugins |
+| `pkg/` | Internal Rancher UI extensions |
+| `cypress/` | E2E test specifications and Page Objects |
+| `docusaurus/` | Public documentation source |
+| `docs/` | Internal documentation source |
+| `creators/` | Scaffolding tools for new extensions |
+| `scripts/` | Bash scripts used in build, test, and GitHub workflows |
+| `storybook/` | Component documentation and visual testing |

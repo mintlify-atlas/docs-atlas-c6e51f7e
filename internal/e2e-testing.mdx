@@ -1,0 +1,315 @@
+---
+title: 'End-to-End Testing the Rancher Dashboard with Cypress'
+description: 'Set up Cypress, configure environment variables, write spec files using Page Objects, and run E2E tests locally or headlessly against a live Rancher instance.'
+---
+
+The Rancher Dashboard uses [Cypress](https://docs.cypress.io/) for end-to-end testing. Tests are written in TypeScript, structured with Mocha, and use Chai assertions. They run against a live Rancher instance — either locally, on Docker, or against a remote deployment. This page covers everything you need to write and run E2E tests.
+
+## Directory structure
+
+```
+cypress/
+├── base-config.ts          # Shared Cypress configuration (imported by cypress.config.ts)
+├── e2e/
+│   ├── blueprints/         # Fixtures (fixturesFolder)
+│   ├── po/                 # Page Object classes
+│   │   ├── components/     # Component-level POs
+│   │   ├── pages/          # Page-level POs
+│   │   ├── edit/           # Edit-form POs
+│   │   └── ...
+│   └── tests/              # Spec files (.spec.ts)
+│       ├── priority/
+│       ├── setup/
+│       ├── pages/
+│       ├── navigation/
+│       ├── features/
+│       ├── extensions/
+│       └── ...
+└── support/
+    ├── commands.ts         # Custom Cypress commands
+    └── utils/              # Shared test utilities
+```
+
+Spec files must be placed under `cypress/e2e/tests/` and follow the naming convention `<feature>.spec.ts`.
+
+## Prerequisites
+
+Before running E2E tests you need:
+
+1. A running Rancher instance that has already completed first-run setup.
+2. The dashboard running locally at `https://localhost:8005` (started with `API=<rancher-url> yarn dev`), or a remote dashboard URL set via `TEST_BASE_URL`.
+3. Node dependencies installed: `yarn install --frozen-lockfile`.
+
+<Warning>
+Local Rancher setup using Docker does not work on Apple Silicon (M1/M2) Macs. Use a remote Rancher instance or run tests against a hosted environment instead.
+</Warning>
+
+## Environment variables
+
+### Required
+
+| Variable | Default | Description |
+|---|---|---|
+| `TEST_PASSWORD` | — | Password for the test user. Required when skipping setup tests. |
+| `TEST_BASE_URL` | `https://localhost:8005` | URL of the running dashboard. |
+| `TEST_USERNAME` | `admin` | Username to log in with. |
+
+<Note>
+When running the initial setup test suite, provide `CATTLE_BOOTSTRAP_PASSWORD` instead of `TEST_PASSWORD`. If both are set, `CATTLE_BOOTSTRAP_PASSWORD` takes precedence.
+</Note>
+
+### Optional
+
+| Variable | Description |
+|---|---|
+| `TEST_SKIP` | Comma-separated list of test directories to exclude (e.g. `setup,extensions`). |
+| `TEST_ONLY` | Comma-separated list of test directories to run exclusively. |
+| `GREP_TAGS` | Filter tests by tag (e.g. `@adminUser`, `@explorer`). Uses the `cypress-grep` plugin. |
+| `TEST_INSTRUMENT` | Set to `true` to enable Babel instrumentation for code coverage collection. |
+| `TEST_PROJECT_ID` | Cypress / Sorry Cypress project ID for dashboard recording. |
+| `API` | Rancher API URL. Defaults to `TEST_BASE_URL` when not set. |
+
+## Running tests
+
+<Tabs>
+  <Tab title="Interactive (GUI)">
+    Opens the Cypress Test Runner in a browser window where you can pick individual specs to run.
+
+    ```bash
+    TEST_PASSWORD=<password> TEST_SKIP=setup yarn cy:e2e
+    ```
+
+    The Cypress UI lets you click on any spec, watch the test execute step-by-step, and inspect the DOM state before and after each command using the time-travel debugger.
+  </Tab>
+  <Tab title="Headless (CI)">
+    Runs the full suite in the background without a browser window.
+
+    ```bash
+    TEST_PASSWORD=<password> TEST_SKIP=setup yarn cy:run
+    ```
+  </Tab>
+  <Tab title="Single spec file">
+    ```bash
+    TEST_PASSWORD=<password> TEST_SKIP=setup yarn cy:run \
+      --spec cypress/e2e/tests/pages/generic/home.spec.ts
+    ```
+  </Tab>
+  <Tab title="Filter by tag">
+    Use `GREP_TAGS` together with the `cypress-grep` plugin to run only tests carrying a specific tag.
+
+    ```bash
+    GREP_TAGS=@adminUser TEST_USERNAME=admin TEST_PASSWORD=<password> yarn cy:run
+    ```
+
+    ```bash
+    GREP_TAGS=@standardUser TEST_USERNAME=<standard-user> TEST_PASSWORD=<password> yarn cy:run
+    ```
+  </Tab>
+</Tabs>
+
+## Writing a spec file
+
+A spec file uses Mocha's `describe` / `it` structure. Tags passed to `it` as a `tags` array are picked up by `cypress-grep`.
+
+```typescript
+import HomePagePo from '@/cypress/e2e/po/pages/home.po';
+
+const homePage = new HomePagePo();
+
+describe('Home Page', () => {
+  beforeEach(() => {
+    cy.login();
+    homePage.goTo();
+  });
+
+  it('should display the cluster list', { tags: ['@generic', '@adminUser'] }, () => {
+    homePage.waitForPage();
+
+    homePage.list().resourceTable().sortableTable()
+      .rowElements()
+      .should('have.length.greaterThan', 0);
+  });
+});
+```
+
+<Tip>
+Call `cy.login()` inside `beforeEach` rather than `before` so the session is always fresh. Clean up any created resources in `afterAll` to avoid affecting subsequent test runs.
+</Tip>
+
+### Mocha hooks
+
+| Hook | When it runs |
+|---|---|
+| `before` | Once before the first test in the suite |
+| `beforeEach` | Before every test |
+| `afterEach` | After every test |
+| `afterAll` | Once after the last test in the suite |
+
+<Warning>
+`beforeAll` and `afterAll` do not re-run when Cypress retries an individual failed test. For state cleanup that must always execute, use `afterEach` instead.
+</Warning>
+
+## Page Objects
+
+Page Objects (POs) are TypeScript classes that encapsulate element selectors and user-facing actions for a page or component. They are the recommended way to interact with the UI in tests. All POs are located under `cypress/e2e/po/`.
+
+### Anatomy of a Page Object
+
+```typescript
+// cypress/e2e/po/pages/home.po.ts
+import PagePo from '@/cypress/e2e/po/pages/page.po';
+
+export default class HomePagePo extends PagePo {
+  static url = '/';
+
+  static goToAndWaitForGet() {
+    cy.intercept('GET', '/v1/management.cattle.io.settings?*').as('settings');
+    super.goTo('/');
+    cy.wait('@settings');
+  }
+
+  list() {
+    return new ResourceTablePo('[data-testid="cluster-list"]');
+  }
+}
+```
+
+### Using a Page Object in a test
+
+```typescript
+import HomePagePo from '@/cypress/e2e/po/pages/home.po';
+
+const homePage = new HomePagePo();
+
+it('should load the home page', () => {
+  HomePagePo.goToAndWaitForGet();
+  homePage.waitForPage();
+});
+```
+
+### Building a PO chain
+
+When you need to test a deeply nested component, build a chain of POs from the page level down to the specific element. This keeps spec files thin and makes selectors reusable.
+
+```typescript
+// In the spec file — clean, readable, reusable
+ingressEditPage.certificates().hosts(0).set('example.com');
+```
+
+Start at the highest-level PO that exists and work down, adding methods and intermediate POs as needed. Avoid putting selectors directly in spec files.
+
+### Finding elements with `data-testid`
+
+Give elements a `data-testid` attribute in the component markup and select them with `cy.getId()` or `cy.findId()` in your PO:
+
+```html
+<!-- Component markup -->
+<button data-testid="create-cluster-button">Create</button>
+```
+
+```typescript
+// In a PO method
+createButton() {
+  return cy.getId('create-cluster-button');
+}
+```
+
+<Note>
+`data-testid` attributes are **not** stripped in production builds. Add them only where needed — sub-elements can often be reached by chaining CSS selectors from a parent `data-testid`.
+</Note>
+
+## Custom commands
+
+Custom commands live in `cypress/support/commands.ts` and are available on the `cy` object in every test.
+
+| Command | Description |
+|---|---|
+| `cy.login()` | Log in with `TEST_USERNAME` and `TEST_PASSWORD` |
+| `cy.getId(id)` | Find element by `data-testid` attribute |
+| `cy.findId(id)` | Scoped `data-testid` search within the current subject |
+| `cy.createE2EResourceName(base)` | Generate a unique resource name prefixed with the run ID |
+| `cy.setUserPreference(prefs)` | Set user preferences via the Rancher API |
+
+## Intercepting API calls
+
+Use `cy.intercept()` to stub API responses or wait for requests to complete before asserting.
+
+```typescript
+// Wait for a real API call
+cy.intercept('GET', '/v1/provisioning.cattle.io.clusters?*').as('fetchClusters');
+homePage.goTo();
+cy.wait('@fetchClusters');
+
+// Return a mock response
+cy.intercept('GET', '/v1/management.cattle.io.nodes', {
+  statusCode: 200,
+  body: { count: 0, data: [] },
+}).as('emptyNodeList');
+```
+
+<Warning>
+Mock resources must include a `revision` value equal to `CYPRESS_SAFE_RESOURCE_REVISION`. A revision that is too low causes the UI to enter a request loop against the watch endpoint, degrading test performance significantly.
+</Warning>
+
+## Tagging and parallelisation
+
+Tests in CI run in parallel using a GitHub Actions job matrix that intersects user roles (`@adminUser`, `@standardUser`) with feature categories (`@explorer`, `@fleet`, `@charts`, etc.).
+
+Available feature tags: `@components`, `@navigation`, `@charts`, `@explorer`, `@extensions`, `@fleet`, `@generic`, `@globalSettings`, `@manager`, `@userMenu`, `@usersAndAuths`.
+
+To run only admin-user explorer tests locally:
+
+```bash
+GREP_TAGS='@adminUser+@explorer' TEST_USERNAME=admin TEST_PASSWORD=<password> yarn cy:run
+```
+
+<Note>
+In `GREP_TAGS`, a space means AND (both tags must be present), while `+` means OR (either tag matches).
+</Note>
+
+## Skipping and excluding tests
+
+To temporarily exclude a test, comment it out and add a comment referencing the GitHub issue that tracks re-enabling it. Avoid `.skip` — it interacts poorly with `cypress-grep` and can inflate CI runtimes.
+
+```typescript
+// TODO: re-enable when https://github.com/rancher/dashboard/issues/XXXX is resolved
+// it('should do the thing', () => { ... });
+```
+
+To skip an entire CI E2E run on a PR, add the label `ci/skip-e2e` to the pull request.
+
+## Debugging
+
+<AccordionGroup>
+  <Accordion title="Using the Cypress UI time-travel debugger">
+    Click any command in the Cypress command log to snapshot the DOM at that moment. Hover over a command to see the before and after states side by side.
+  </Accordion>
+  <Accordion title="cy.pause() and debugger">
+    Insert `cy.pause()` to halt execution at a specific point and inspect the page manually in the browser.
+
+    ```typescript
+    cy.get('[data-testid="submit"]').click();
+    cy.pause(); // Execution stops here
+    cy.get('.success-banner').should('be.visible');
+    ```
+
+    You can also place a `debugger` statement in a `.then()` callback to break in DevTools:
+
+    ```typescript
+    cy.get('.my-element').then((el) => {
+      debugger; // DevTools must be open
+    });
+    ```
+  </Accordion>
+  <Accordion title="Logging">
+    Chain `.then(console.log)` to print a Cypress subject to the browser console:
+
+    ```typescript
+    cy.get('[data-testid="cluster-name"]').then(console.log);
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## Coverage
+
+Code coverage for E2E tests requires Babel instrumentation. Enable it by setting `TEST_INSTRUMENT=true` before running tests. Coverage data is merged with unit test coverage and published to [Codecov](https://app.codecov.io/gh/rancher/dashboard) after every merge to `master` or a `release` branch.

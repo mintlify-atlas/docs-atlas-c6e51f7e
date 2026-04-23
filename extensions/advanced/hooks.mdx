@@ -1,0 +1,111 @@
+---
+title: "Extension Navigation and Login Lifecycle Hooks in Rancher"
+description: "Use addNavHooks to run code when users navigate into or away from your extension, or when they log in and log out of Rancher, using typed async callbacks."
+---
+
+Rancher extensions can react to navigation and authentication events by registering hooks via `plugin.addNavHooks`. These hooks let you initialize store data when entering your extension, clean up resources when leaving, and respond to login/logout events — all without polling or watchers.
+
+## Navigation hooks: onEnter and onLeave
+
+The `onEnter` hook fires when the authenticated middleware detects that the user has navigated into your extension's product. `onLeave` fires when navigating away. Both receive the Vuex store and a config object describing the route context.
+
+The middleware sequence on product change is:
+
+1. Connect to management cluster (`loadManagement`)
+2. Apply product config from route (`applyProducts`)
+3. Run the previous extension's `onLeave` hook (if any)
+4. Run the new extension's `onEnter` hook
+5. Run `loadCluster`
+
+### Config object fields
+
+| Key | Type | Description |
+|-----|------|-------------|
+| `clusterId` | `string` | ID of the current cluster (from route `cluster` param) |
+| `product` | `string` | Name of the product being navigated to |
+| `oldProduct` | `string` | Name of the product being navigated away from |
+| `oldIsExt` | `boolean` | Whether the previous product belonged to an extension |
+
+### Usage
+
+```typescript pkg/my-extension/index.ts
+import { importTypes } from '@rancher/auto-import';
+import { IPlugin, OnNavToPackage, OnNavAwayFromPackage } from '@shell/core/types';
+
+const onEnter: OnNavToPackage = async(store, config) => {
+  // Called when user navigates INTO your extension
+  // e.g. load initial data, set up watchers
+  await store.dispatch('my-extension/fetchData', config.clusterId);
+};
+
+const onLeave: OnNavAwayFromPackage = async(store, config) => {
+  // Called when user navigates AWAY from your extension
+  // e.g. cancel pending requests, clear cached data
+  store.commit('my-extension/reset');
+};
+
+export default function(plugin: IPlugin) {
+  importTypes(plugin);
+
+  plugin.metadata = require('./package.json');
+  plugin.addProduct(require('./product'));
+
+  // Register navigation hooks
+  plugin.addNavHooks(onEnter, onLeave);
+}
+```
+
+## Login and logout hooks
+
+The `onLogIn` and `onLogOut` hooks fire when the user authenticates or ends their session. These are useful for performing store-level setup that depends on user identity.
+
+Pass a `NavHooks` object to `addNavHooks` to register only the hooks you need:
+
+```typescript pkg/my-extension/index.ts
+import { importTypes } from '@rancher/auto-import';
+import { IPlugin } from '@shell/core/types';
+
+export default function(plugin: IPlugin) {
+  importTypes(plugin);
+
+  plugin.metadata = require('./package.json');
+  plugin.addProduct(require('./product'));
+
+  // Register login hook
+  plugin.addNavHooks({
+    onLogIn: async(store: any) => {
+      // Runs after successful login
+      await store.dispatch('my-extension/initUserSettings');
+    }
+  });
+
+  // Register logout hook separately if needed
+  plugin.addNavHooks({
+    onLogout: async(store: any) => {
+      // Runs when the user logs out
+      store.commit('my-extension/clearUserData');
+    }
+  });
+}
+```
+
+## NavHooks type reference
+
+The `NavHooks` type from `@shell/core/types` accepts any combination of the four hooks:
+
+```typescript
+type NavHooks = {
+  onEnter?:  OnNavToPackage;        // (store, config) => Promise<void>
+  onLeave?:  OnNavAwayFromPackage;  // (store, config) => Promise<void>
+  onLogout?: OnLogOut;              // (store) => Promise<void>
+  onLogin?:  OnLogIn;               // (store) => Promise<void>
+}
+```
+
+<Tip>
+You can call `addNavHooks` multiple times in the same `index.ts` — each call registers additional hooks without replacing the previous ones.
+</Tip>
+
+<Note>
+`onEnter`/`onLeave` only fire on cross-product navigation. Navigating between pages within the same extension product does not re-trigger these hooks.
+</Note>

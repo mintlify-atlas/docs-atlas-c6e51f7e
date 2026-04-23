@@ -1,0 +1,113 @@
+---
+title: 'Rancher Dashboard Internal Developer Guide and Overview'
+description: 'An orientation to the Rancher Dashboard codebase for UI developers — covering the tech stack, key directories, and where to find things.'
+---
+
+Rancher Dashboard is the Vue.js-based UI that powers [Rancher](https://www.rancher.com/products/rancher), SUSE's Kubernetes management platform. It provides a rich interface for managing clusters, workloads, authentication, and more. This documentation is written for **internal dashboard developers** who contribute directly to the `rancher/dashboard` repository — not for extension builders (who should refer to [extensions.rancher.io](https://extensions.rancher.io) instead).
+
+## What Rancher Dashboard does
+
+Rancher Dashboard communicates with the Rancher API to surface and manage Kubernetes resources. It supports two primary areas of the Rancher product:
+
+- **Cluster Management** — a command-and-control view for admins managing multiple clusters, auth providers, provisioning, and permissions.
+- **Cluster Explorer** — a per-cluster view for deploying workloads, managing Kubernetes resources, installing Helm charts, and inspecting cluster state.
+
+The application is shipped as a single-page application (SPA) bundled with the Rancher server binary. During development, it proxies API requests to a separately running Rancher backend.
+
+## Tech stack
+
+| Layer | Technology |
+|---|---|
+| UI framework | Vue.js 3 (Composition API preferred) |
+| Language | TypeScript |
+| State management | Vuex |
+| Routing | Vue Router |
+| Styles | SCSS (scoped per component) |
+| Linting | ESLint |
+| Unit tests | Jest |
+| E2E tests | Cypress |
+| Component docs | Storybook |
+
+<Note>
+  Development is supported on **macOS and Linux** only. Windows is not currently supported.
+</Note>
+
+## Key directories
+
+Understanding where things live is the first step to navigating the codebase effectively.
+
+<AccordionGroup>
+  <Accordion title="shell/ — core application">
+    The heart of the dashboard. Contains components, pages, models, store modules, config, utilities, and plugins that make up the core product. Most day-to-day development work happens here.
+
+    Notable subdirectories:
+    - `shell/components/` — shared Vue components
+    - `shell/pages/` — route-mapped page components
+    - `shell/models/` — resource class definitions (Steve/Norman/Hybrid)
+    - `shell/store/` — Vuex store modules (including `type-map`, `i18n`, cluster stores)
+    - `shell/config/product/` — product and navigation definitions
+    - `shell/plugins/` — Vue plugins and internal APIs
+    - `shell/assets/styles/` — global SCSS variables and base styles
+    - `shell/list/`, `shell/detail/`, `shell/edit/` — custom list, detail, and edit views per resource type
+  </Accordion>
+
+  <Accordion title="pkg/ — internal Rancher extensions">
+    Houses packages that are built and loaded as extensions within Rancher. These are distinct from the core shell but use the same extension API that external plugin authors use. `pkg/rancher-components` is a shared component library published as an npm workspace.
+  </Accordion>
+
+  <Accordion title="cypress/ — end-to-end tests">
+    All Cypress E2E test specs live here under `cypress/e2e/tests/`. Tests use TypeScript, Mocha structure, and Chai assertions. See [E2E Testing](/internal/e2e-testing) for guidance on running and writing tests.
+  </Accordion>
+
+  <Accordion title="storybook/ — component documentation">
+    An isolated Storybook environment for developing and documenting UI components. Run it with `yarn storybook`.
+  </Accordion>
+
+  <Accordion title="docusaurus/ — public documentation source">
+    The Docusaurus-based documentation site (separate from this Mintlify site). Contains in-depth reference docs used as the source of truth for the content in this guide.
+  </Accordion>
+
+  <Accordion title="scripts/ — build and CI tooling">
+    Bash scripts used by `package.json` tasks, GitHub Actions workflows, E2E setup, and Docker helpers. Generally you won't need to edit these unless working on build infrastructure.
+  </Accordion>
+
+  <Accordion title="creators/ — extension scaffolding">
+    Tools for scaffolding new extensions. Not used for core dashboard development.
+  </Accordion>
+</AccordionGroup>
+
+## Terminology reference
+
+A few terms are used with specific meanings throughout the codebase and this documentation:
+
+| Term | Meaning |
+|---|---|
+| Dashboard / Vue UI | This application (`rancher/dashboard`) |
+| Steve | The current Rancher API (`/v1` endpoints), backed by the Steve API server |
+| Norman | The older Rancher API (`/v3` endpoints), still used for auth-related resources |
+| SPA | Single Page Application — the default production mode |
+| SSR | Server Side Rendering — disabled by default in development |
+| Product | A top-level feature area (e.g. Cluster Explorer, Fleet, Harvester) |
+
+## Where to go next
+
+<CardGroup cols={2}>
+  <Card title="Quickstart" icon="rocket" href="/internal/quickstart">
+    Install dependencies, start the dev server, and connect to a Rancher backend in minutes.
+  </Card>
+  <Card title="Core concepts" icon="lightbulb" href="/internal/concepts">
+    Understand products, stores, models, and views before diving into the code.
+  </Card>
+  <Card title="Architecture" icon="sitemap" href="/internal/directory-structure">
+    Explore the directory structure and how the application is assembled.
+  </Card>
+  <Card title="Working with data" icon="database" href="/internal/api-resources-and-schemas">
+    Learn how Kubernetes resources are loaded, stored, and presented in the UI.
+  </Card>
+  <Card title="UI & theming" icon="palette" href="/internal/style">
+    SCSS conventions, component style guidelines, and localization patterns.
+  </Card>
+  <Card title="Testing" icon="flask-conical" href="/internal/unit-testing">
+    Unit testing with Jest and end-to-end testing with Cypress.
+  </Card>
+</CardGroup>

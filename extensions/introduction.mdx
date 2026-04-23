@@ -1,0 +1,58 @@
+---
+title: "Rancher Extensions: Build Independent UI Add-ons for Rancher"
+description: "Learn what Rancher Extensions are, what they can do, and how they are packaged and distributed as Helm charts or Extension Catalog Images."
+---
+
+A Rancher Extension is a packaged Vue library that adds new functionality to the Rancher UI — developed, released, and maintained entirely independently of Rancher itself.
+
+## What is a Rancher extension?
+
+Extensions plug into a set of defined API hooks called the **Extensions API**. Each hook corresponds to a specific place in the Rancher UI where additional functionality can be injected. Because extensions are independently versioned npm packages, your development lifecycle is fully decoupled from Rancher's release cycle.
+
+## What extensions can do
+
+The Extensions API exposes the following integration points:
+
+- **Top-level products** — add new sections to the main side navigation with their own pages and routes
+- **Cluster-level products** — add new sections inside the Cluster Explorer navigation
+- **Tabs and panels** — extend existing resource detail views with additional tabs or information panels
+- **Actions** — add custom action buttons to resource list and detail pages
+- **Table columns** — inject custom columns into resource list tables
+- **Hosted providers** — add UI for new cluster provisioning providers
+- **Landing page customization** — modify the Rancher home screen
+
+<Note>
+  Additional extension points are added with each Rancher release. Check the [Extensions API overview](/extensions/api/overview) for the current full list.
+</Note>
+
+## How extensions are distributed
+
+Once authored, an extension can be distributed in two ways:
+
+**Helm chart** — the extension is packaged as a Helm chart and added to a Helm repository. Rancher administrators install it directly from the Rancher UI's Apps catalog, just like any other Helm-based application.
+
+**Extension Catalog Image (ECI)** — the extension is published as a container image to a container registry. This is the preferred approach for air-gapped environments where a live Helm repository is not accessible.
+
+Both distribution methods are handled by the automated GitHub Actions workflows generated when you scaffold a new extension.
+
+## Independent development lifecycle
+
+Extensions consume the Rancher Dashboard shell via the `@rancher/shell` npm package. This means you do not need to clone or build the full Rancher Dashboard repository to develop an extension. You work in a standalone development app that pulls in the shell as a dependency, keeping your extension's versioning and release schedule independent of Rancher itself.
+
+<Warning>
+  Each version of `@rancher/shell` targets a specific Rancher release. You must match your shell version to the Rancher version you are targeting. See the [support matrix](/extensions/configuration) for details.
+</Warning>
+
+## Where to go next
+
+<CardGroup cols={3}>
+  <Card title="Getting started" icon="rocket" href="/extensions/getting-started">
+    Scaffold your first extension and run it against a live Rancher backend.
+  </Card>
+  <Card title="Extensions API" icon="terminal" href="/extensions/api/overview">
+    Browse every available API hook with examples and configuration options.
+  </Card>
+  <Card title="Top-level product" icon="layout-panel-left" href="/extensions/usecases/top-level-product">
+    Walk through the most common extension use case end to end.
+  </Card>
+</CardGroup>

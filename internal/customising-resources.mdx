@@ -1,0 +1,220 @@
+---
+title: "Customising Kubernetes Resource Views in Rancher Dashboard"
+description: "Override list, detail, and edit views for any Kubernetes resource type, extend resource models, customise table columns, formatters, and the actions menu."
+---
+
+The Rancher Dashboard lets you control how any Kubernetes resource is displayed and interacted with. You can override the list view, detail view, and edit view for a resource type, extend its model with custom logic, define table columns and formatters, and add or remove actions from the row menu — all without touching core framework code.
+
+## Type-specific directories
+
+All customization files use the **lowercased** version of the Kubernetes API group and kind as the filename. For example, the `Deployment` resource in the `apps` API group becomes `apps.deployment`.
+
+<Warning>
+Lowercase is required. macOS is case-insensitive so incorrect casing goes unnoticed locally, but builds in CI and on Linux will fail. Use the **Jump** menu in the dashboard UI to find the exact type string from the URL.
+</Warning>
+
+<CardGroup cols={2}>
+  <Card title="list/" icon="list">
+    Custom list-view components for a resource type. Nested inside `ResourceList`.
+  </Card>
+  <Card title="detail/" icon="eye">
+    Custom detail-view components for a resource instance. Nested inside `ResourceDetail`.
+  </Card>
+  <Card title="edit/" icon="pencil">
+    Custom edit (or view-config) components for a resource instance. Nested inside `ResourceDetail`.
+  </Card>
+  <Card title="models/" icon="cube">
+    Custom model classes that extend the standard resource class for an API type.
+  </Card>
+</CardGroup>
+
+## Product configuration
+
+Before writing view or model overrides, ensure your resource is registered in a product config (`config/` directory). The config determines which types appear in the left nav, how they are grouped and labeled, and what the default table columns are. Without a product config entry, the resource will not appear in the UI.
+
+Read the [products and navigation guide](/internal/products-and-navigation) for details.
+
+## Custom list views
+
+A file in the `list/` directory replaces the default list behavior for that type. The component is wrapped by `ResourceList`, which still handles pagination and selection. You use a custom list component when you need to:
+
+- Load additional data before the table renders
+- Add page-level UI outside the table
+- Override individual table cells using `ResourceTable` slots
+
+```html list/apps.deployment.vue
+<template>
+  <ResourceTable :schema="schema" :rows="rows">
+    <template #cell:workspace="{ row }">
+      <span v-if="row.type !== MANAGEMENT_CLUSTER && row.metadata.namespace">
+        {{ row.metadata.namespace }}
+      </span>
+      <span v-else class="text-muted">&mdash;</span>
+    </template>
+  </ResourceTable>
+</template>
+```
+
+To access the default headers defined in the product config from within a custom list component:
+
+```ts
+const headers = this.$store.getters['type-map/headersFor'](schema);
+```
+
+<Note>
+If you only need to change columns or use a specific formatter for a column, do that in the product config with the `headers()` call instead of creating a full custom list component.
+</Note>
+
+## Custom detail views
+
+A file in the `detail/` directory renders the detail view for a single resource instance. The component is wrapped by `ResourceDetail` and receives these props:
+
+| Prop | Description |
+|------|-------------|
+| `value` | The resource object |
+| `mode` | `view`, `edit`, or `create` |
+| `initialValue` | The resource state when the page loaded |
+| `liveValue` | The most recently fetched version of the resource |
+| `realValue` | The unmodified server copy |
+| `doneRoute` | Route to navigate to after save/cancel |
+| `doneParams` | Params for `doneRoute` |
+
+Use `ResourceTabs` to include the standard detail tabs alongside any custom ones:
+
+```html detail/apps.deployment.vue
+<template>
+  <ResourceDetail :value="value" :mode="mode">
+    <ResourceTabs :value="value" :mode="mode">
+      <Tab name="pods" :label="t('deployment.tabs.pods')">
+        <PodList :deployment="value" />
+      </Tab>
+    </ResourceTabs>
+  </ResourceDetail>
+</template>
+```
+
+## Custom edit views
+
+A file in the `edit/` directory provides the create/edit form for a resource. Edit components typically use `CruResource` to get the standard save, cancel, and error-handling chrome.
+
+```html edit/apps.deployment.vue
+<template>
+  <CruResource
+    :resource="value"
+    :mode="mode"
+    :done-route="doneRoute"
+    @finish="save"
+    @error="onError"
+  >
+    <LabeledInput
+      v-model="value.metadata.name"
+      :label="t('generic.name')"
+      :mode="mode"
+    />
+    <!-- additional fields -->
+  </CruResource>
+</template>
+```
+
+## Custom models
+
+All API objects have a base class of `Resource` and extend one of three sub-classes:
+
+| Class | Used for |
+|-------|----------|
+| `SteveModel` | Regular resources via the Steve API (`/v1`) |
+| `HybridModel` | Rancher-defined resources with non-standard shapes (e.g. `management.cattle.io.*`) via Steve |
+| `NormanModel` | Rancher-defined resources via the older Norman API (`/v3`) |
+
+Create a file in the `models/` directory named after the resource type to extend the default class:
+
+```js models/apps.deployment.js
+import SteveModel from '@shell/plugins/dashboard-store/steve-class';
+
+export default class Deployment extends SteveModel {
+  get displayImage() {
+    return this.spec?.template?.spec?.containers?.[0]?.image ?? '';
+  }
+
+  get _availableActions() {
+    return [
+      {
+        action:   'rollback',
+        label:    this.t('deployment.actions.rollback'),
+        icon:     'icon icon-refresh',
+        enabled:  this.canUpdate,
+        bulkable: false,
+      },
+      ...super._availableActions,
+    ];
+  }
+}
+```
+
+## The availableActions pattern
+
+The row actions menu is built from the `availableActions` getter on the resource model. The base `resource-class.js` provides standard actions (edit, clone, delete, etc.). Override `_availableActions` in your custom model to add, remove, or reorder them.
+
+```ts
+{
+  action:     'promptRemove',   // method name on the model
+  altAction:  'remove',         // keyboard shortcut action
+  label:      this.t('action.remove'),
+  icon:       'icon icon-trash',
+  bulkable:   true,             // also shown above the table for multi-select
+  enabled:    this.canDelete,   // controls visibility
+  bulkAction: 'promptRemove',   // action used when applied in bulk
+}
+```
+
+Actions marked `bulkable: true` appear as buttons above the list when one or more rows are selected, and are applied to all selected rows that also have the action enabled.
+
+<Tip>
+Read `super._availableActions` in your model override and spread it into your array so you keep the default framework actions. Prepend your custom actions to put them first in the menu.
+</Tip>
+
+## Table columns and formatters
+
+### Defining columns
+
+Column sets for a resource type are defined in the product config using the `headers()` function. Common column definitions live in `/config/table-headers.js`. Type-specific columns can be defined inline.
+
+```ts config/my-product.js
+headers(APPS_DEPLOYMENT, [NAME_COL, NAMESPACE_COL, AGE]);
+```
+
+A column definition object controls positioning, data source, formatter component, and sort behavior:
+
+```ts
+export const STATE = {
+  name:      'state',
+  labelKey:  'tableHeaders.state',   // i18n key for the column heading
+  sort:      ['stateSort', 'nameSort'],
+  value:     'stateDisplay',          // property path on the row object
+  getValue:  row => row.stateDisplay, // function alternative to value
+  width:     100,
+  default:   'unknown',
+  formatter: 'BadgeStateFormatter',   // component in /components/formatter/
+};
+```
+
+### Formatters
+
+Use a formatter when a cell needs more than plain text. Formatter components live in `shell/components/formatter/` and receive `value`, `row`, and `col` as props:
+
+| Prop | Value |
+|------|-------|
+| `value` | The resolved cell value (from the `value` or `getValue` field) |
+| `row` | The full resource object for that row |
+| `col` | The column definition |
+
+```ts Custom formatter column definition
+{
+  name:      'image',
+  labelKey:  'tableHeaders.image',
+  value:     'displayImage',
+  formatter: 'ImageName',   // → shell/components/formatter/ImageName.vue
+}
+```
+
+You can also add formatter components inside extension packages by placing them in `<plugin-dir>/formatters/` and referencing them by name in the same way.

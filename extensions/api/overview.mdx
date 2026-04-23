@@ -1,0 +1,137 @@
+---
+title: "Extensions API Overview: Plugin Methods and LocationConfig"
+description: "A complete reference to the plugin object, available extension methods, and the LocationConfig system that controls where and when UI enhancements appear."
+---
+
+The Extensions API gives you a set of methods on the plugin object to inject UI enhancements — actions, tabs, panels, table columns, and navigation — into an existing Rancher Dashboard without forking the core application.
+
+## The plugin object
+
+Every extension receives a plugin object (typed as `IPlugin`) when Rancher loads it. Your `index.ts` default export is called with this object:
+
+```typescript
+// index.ts
+import { importTypes } from '@rancher/auto-import';
+import { IPlugin } from '@shell/core/types';
+
+export default function(plugin: IPlugin) {
+  importTypes(plugin);
+  plugin.metadata = require('./package.json');
+
+  // register products and routes here
+  plugin.addProduct(require('./product'));
+  plugin.addRoutes(require('./routing/extension-routing'));
+}
+```
+
+The methods available on the plugin object are:
+
+| Method | Purpose |
+|---|---|
+| `plugin.addProduct(module)` | Register a product module that exports an `init` function |
+| `plugin.addRoutes(routes)` | Add Vue Router routes for your extension pages |
+| `plugin.addAction(where, when, options)` | Add a button or icon action to the header or a table |
+| `plugin.addTab(where, when, options)` | Add a tab to a resource detail, edit, create, or configuration page |
+| `plugin.addPanel(where, when, options)` | Add a custom panel component to a resource detail or list view |
+| `plugin.addTableColumn(where, when, column)` | Add a column to a resource list table |
+
+The `$extension.DSL(store, productName)` helper (used inside product `init` functions) returns navigation functions: `product`, `virtualType`, `configureType`, `basicType`, `weightType`, and `weightGroup`.
+
+## LocationConfig — controlling where and when
+
+Every UI enhancement method (`addAction`, `addTab`, `addPanel`, `addTableColumn`) accepts three arguments:
+
+```typescript
+plugin.addAction(where: string, when: LocationConfig, options: object)
+```
+
+- **`where`** — a constant from `ActionLocation`, `TabLocation`, `PanelLocation`, or `TableColumnLocation` that identifies which UI slot to target.
+- **`when`** — a `LocationConfig` object that filters the conditions under which the enhancement appears (product, resource type, cluster, mode, and more).
+- **`options`** — configuration specific to that enhancement type (labels, components, handlers).
+
+### LocationConfig fields
+
+The `when` argument accepts any combination of the following properties. All fields are optional; an empty object `{}` applies the enhancement everywhere the `where` slot exists.
+
+| Field | Type | Since | Description |
+|---|---|---|---|
+| `product` | `string[]` | v2.7.2 | Rancher product IDs to match, e.g. `['explorer']`, `['fleet']`, `['home']` |
+| `resource` | `string[]` | v2.7.2 / v2.8.0 | Kubernetes resource types to match, e.g. `['apps.deployment']`. Use `['*']` to match all resources (v2.8.0+) |
+| `namespace` | `string[]` | v2.7.2 | Namespaces to match, e.g. `['cattle-system']` |
+| `cluster` | `string[]` | v2.7.2 | Cluster IDs to match, e.g. `['local']` |
+| `id` | `string[]` | v2.7.2 | Specific resource IDs to match |
+| `mode` | `string[]` | v2.7.2 / v2.7.7 | View modes: `'detail'`, `'edit'`, `'config'`, `'list'`, `'create'` |
+| `path` | `object[]` | v2.7.7 | URL path matching objects with `urlPath` (string), `exact` (boolean, default `true`), and `endsWith` (boolean, default `false`) |
+| `context` | `object` | v2.7.2 | Key-value pairs that must match the context object at the hook point, e.g. `{ provider: 'digitalocean' }` |
+| `queryParam` | `object` | v2.7.2 | Key-value pairs that must match URL query parameters |
+| `hash` | `string[]` | v2.8.0 | URL hash identifiers, e.g. `['node-pools', 'conditions']` |
+
+### URL structure and LocationConfig
+
+Rancher Dashboard URLs follow this pattern:
+
+```
+<BASE>/dashboard/c/<CLUSTER-ID>/<PRODUCT-ID>/<RESOURCE-ID>/<NAMESPACE-ID>/<ID>
+```
+
+For extension products the pattern shifts:
+
+```
+<BASE>/dashboard/<PRODUCT-ID>/c/<CLUSTER-ID>/<RESOURCE-ID>/<ID>
+```
+
+Matching these segments with `LocationConfig` fields lets you target enhancements precisely.
+
+### LocationConfig examples
+
+Apply everywhere:
+
+```typescript
+{}
+```
+
+Apply only on the Rancher home page:
+
+```typescript
+{ product: ['home'] }
+```
+
+Apply to a specific resource instance:
+
+```typescript
+{ resource: ['pod'], id: ['pod-nxr5vm'] }
+```
+
+Apply only on the edit view of a cluster repo in the local cluster:
+
+```typescript
+{
+  cluster:  ['local'],
+  resource: ['catalog.cattle.io.clusterrepo'],
+  mode:     ['edit']
+}
+```
+
+## API pages
+
+<Columns cols={2}>
+  <Card title="Actions" icon="bolt" href="/extensions/api/actions">
+    Add buttons and icon actions to the header or list view tables with `addAction`.
+  </Card>
+  <Card title="Tabs" icon="layout-panel-top" href="/extensions/api/tabs">
+    Inject custom tabs into resource detail, edit, create, and configuration pages with `addTab`.
+  </Card>
+  <Card title="Panels" icon="square" href="/extensions/api/panels">
+    Render custom Vue components in the masthead, detail-top, resource list, or About page with `addPanel`.
+  </Card>
+  <Card title="Table columns" icon="columns" href="/extensions/api/table-columns">
+    Add extra columns to any resource list table with `addTableColumn`.
+  </Card>
+  <Card title="Navigation" icon="sidebar" href="/extensions/api/nav">
+    Register products, custom pages, and side-menu entries with `addProduct` and the DSL helpers.
+  </Card>
+</Columns>
+
+<Info>
+  For installable examples that demonstrate these APIs in practice, see the [ui-plugin-examples](https://github.com/rancher/ui-plugin-examples) repository.
+</Info>

@@ -1,97 +1,68 @@
 ---
-title: "Introduction"
-description: "Welcome to the new home for your documentation"
+title: "Rancher Dashboard: Developer Docs, API, and Extension Guide"
+description: "Rancher Dashboard is the Vue.js and TypeScript Kubernetes management UI. Docs cover core development, the Extensions API, and publishing custom add-ons."
 ---
 
-## Setting up
+Rancher Dashboard is the official UI for [Rancher](https://www.rancher.com/products/rancher), providing a rich interface for managing Kubernetes clusters, workloads, and cloud infrastructure. Built on Vue.js and TypeScript, the dashboard supports a powerful extension mechanism that allows developers to independently add new functionality — from custom pages and tabs to new cluster provisioning providers.
 
-Get your documentation site up and running in minutes.
-
-<Card
-  title="Start here"
-  icon="rocket"
-  href="/quickstart"
-  horizontal
->
-  Follow our three step quickstart guide.
-</Card>
-
-## Make it yours
-
-Design a docs site that looks great and empowers your users.
-
-<Columns cols={2}>
-  <Card
-    title="Edit locally"
-    icon="pen-to-square"
-    href="/development"
-  >
-    Edit your docs locally and preview them in real time.
+<CardGroup cols={2}>
+  <Card title="Dashboard Development" icon="code" href="/internal/introduction">
+    Learn to contribute to and develop the core Rancher Dashboard codebase.
   </Card>
-  <Card
-    title="Customize your site"
-    icon="palette"
-    href="/essentials/settings"
-  >
-    Customize the design and colors of your site to match your brand.
+  <Card title="Extensions" icon="puzzle-piece" href="/extensions/introduction">
+    Build independent extensions that extend and enhance the Rancher UI.
   </Card>
-    <Card
-    title="Set up navigation"
-    icon="map"
-    href="/essentials/navigation"
-  >
-    Organize your docs to help users find what they need and succeed with your product.
+  <Card title="Quickstart" icon="rocket" href="/internal/quickstart">
+    Get a local development environment running in minutes.
   </Card>
-  <Card
-    title="API documentation"
-    icon="terminal"
-    href="/api-reference/introduction"
-  >
-    Auto-generate API documentation from OpenAPI specifications.
+  <Card title="Extensions API" icon="terminal" href="/extensions/api/overview">
+    Explore the full Extensions API for hooks, actions, tabs, and panels.
   </Card>
-</Columns>
+</CardGroup>
 
-## Create beautiful pages
+## What is Rancher Dashboard?
 
-Everything you need to create world-class documentation.
+Rancher Dashboard is the Vue.js-based frontend that powers the Rancher Kubernetes management platform. It provides:
 
-<Columns cols={2}>
-  <Card
-    title="Write with MDX"
-    icon="pen-fancy"
-    href="/essentials/markdown"
-  >
-    Use MDX to style your docs pages.
-  </Card>
-  <Card
-    title="Code samples"
-    icon="code"
-    href="/essentials/code"
-  >
-    Add sample code to demonstrate how to use your product.
-  </Card>
-  <Card
-    title="Images"
-    icon="image"
-    href="/essentials/images"
-  >
-    Display images and other media.
-  </Card>
-  <Card
-    title="Reusable snippets"
-    icon="recycle"
-    href="/essentials/reusable-snippets"
-  >
-    Write once and reuse across your docs.
-  </Card>
-</Columns>
+- **Multi-cluster management** — manage workloads across AWS EKS, AKS, GKE, and on-prem Kubernetes clusters from a single UI
+- **Helm catalog** — browse, install, and manage applications from Helm repositories
+- **Resource management** — full CRUD views for Kubernetes resources, with custom detail, edit, and list pages
+- **Extensions system** — a plugin architecture for independently-developed third-party features
 
-## Need inspiration?
+## Get started
 
-<Card
-  title="See complete examples"
-  icon="stars"
-  href="https://mintlify.com/customers"
->
-  Browse our showcase of exceptional documentation sites.
-</Card>
+<Steps>
+  <Step title="Set up your development environment">
+    Install Node.js 20+ and yarn, then clone the repository and install dependencies with `yarn install`.
+  </Step>
+  <Step title="Connect to a Rancher backend">
+    Point the dev server at a running Rancher instance: `API=https://your-rancher yarn dev`. The UI runs at `https://localhost:8005`.
+  </Step>
+  <Step title="Explore the codebase">
+    Understand the [directory structure](/internal/directory-structure), [store architecture](/internal/stores), and [product/navigation system](/internal/products-and-navigation).
+  </Step>
+  <Step title="Build an extension">
+    Use `npm init @rancher/extension@latest my-app` to scaffold a new extension and follow the [Extensions Getting Started guide](/extensions/getting-started).
+  </Step>
+</Steps>
+
+## Two paths for developers
+
+<CardGroup cols={2}>
+  <Card title="Core Dashboard contributor" icon="hammer" href="/internal/introduction">
+    Modify the core Rancher Dashboard UI — components, stores, pages, models, and tests.
+  </Card>
+  <Card title="Extension developer" icon="plug" href="/extensions/getting-started">
+    Independently develop and ship extensions that add new capabilities to any Rancher instance.
+  </Card>
+  <Card title="Architecture overview" icon="sitemap" href="/internal/directory-structure">
+    Understand how the shell, pkg, and store layers fit together.
+  </Card>
+  <Card title="Publishing extensions" icon="cloud-arrow-up" href="/extensions/publishing">
+    Package and publish your extension as a Helm chart for any Rancher deployment.
+  </Card>
+</CardGroup>
+
+<Note>
+  If you are building extensions (not contributing to the core dashboard), see the [Extensions tab](/extensions/introduction) — extensions are developed independently via the `@rancher/shell` npm package and do not require cloning this repository.
+</Note>

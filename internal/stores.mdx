@@ -1,0 +1,245 @@
+---
+title: "Vuex Store Architecture and Data Patterns in Rancher"
+description: "How the Steve and Norman Vuex stores are structured, registered, and used — including dispatch patterns, websocket subscriptions, and key store modules."
+---
+
+The Rancher Dashboard uses Vuex for global state management. Store modules are split into two main families — **Steve** (used for the Kubernetes API) and **Norman** (used for the Rancher v3 API) — plus a set of feature-specific modules that manage UI state.
+
+## Store families
+
+### Steve stores
+
+Steve is the dashboard's Kubernetes-aware store implementation. Three Steve instances are registered as Vuex plugins at application startup (`shell/store/index.js`):
+
+```javascript
+// shell/store/index.js
+export const plugins = [
+  Steve({
+    namespace:      'management',
+    baseUrl:        '/v1',
+    modelBaseClass: BY_TYPE,
+    supportsStream: false,
+  }),
+  Steve({
+    namespace:  'cluster',
+    baseUrl:    '', // dynamically set per selected cluster
+    supportsGc: true,
+  }),
+  Steve({
+    namespace:      'rancher',
+    baseUrl:        '/v3',
+    supportsStream: false,
+    modelBaseClass: STEVE_MODEL_TYPES.NORMAN,
+  }),
+];
+```
+
+| Store namespace | API base | Purpose |
+|---|---|---|
+| `management` | `/v1` | Rancher management-plane resources (clusters, projects, settings, features) |
+| `cluster` | `/k8s/clusters/{id}/v1` | Workload resources for the currently selected cluster |
+| `rancher` | `/v3` | Norman (Rancher v3 REST) resources — primarily auth objects |
+
+The `cluster` store's `baseUrl` is updated dynamically when the user switches clusters via the `cluster/applyConfig` mutation.
+
+### Norman store
+
+The `rancher` Steve instance uses `modelBaseClass: STEVE_MODEL_TYPES.NORMAN`. Norman resources use `norman-class.js` instead of `steve-class.js` as their base model, because the Norman v3 API has different field conventions from the Steve v1 API. Norman resources are primarily used for authentication-related objects.
+
+---
+
+## How stores are registered
+
+Each Steve instance is a Vuex plugin. The `shell/plugins/dashboard-store/index.js` factory creates the plugin:
+
+```javascript
+// shell/plugins/dashboard-store/index.js
+export default (vuexModule, config, init) => {
+  const namespace = config.namespace || '';
+
+  return function(store) {
+    store.registerModule(namespace, vuexModule);
+    store.commit(`${ namespace }/applyConfig`, config);
+
+    const module = store._modules.root._children[namespace];
+    const ctx = new Proxy(module.context, { /* rootGetters proxy */ });
+
+    if (init) {
+      init(store, ctx);
+    }
+  };
+};
+```
+
+The `Steve()` factory (`shell/plugins/steve/index.js`) calls this with the core store module and injects the `steveCreateWorker` plugin for background web workers.
+
+Feature-specific modules (auth, catalog, prefs, growl, etc.) are registered by importing and mounting them in `shell/initialize/app-extended.js` using `store.registerModule`.
+
+---
+
+## Core store modules
+
+<AccordionGroup>
+  <Accordion title="type-map">
+    Drives the entire side navigation and product system. Stores product definitions, basic types, virtual types, spoofed types, group/type weights, header definitions, and display options. Populated by product config files via the `DSL()` helper. See [Products and Navigation](/internal/products-and-navigation) for details.
+  </Accordion>
+  <Accordion title="auth">
+    Manages the current user session, login, logout, and token refresh. Dispatches to the `rancher` store for principal resolution.
+  </Accordion>
+  <Accordion title="catalog">
+    Handles Helm chart repository state, chart metadata fetching, and app install/upgrade orchestration.
+  </Accordion>
+  <Accordion title="features">
+    Reflects server-side feature flags (`management.cattle.io/feature`) into the client. Used throughout the app to conditionally show products or capabilities.
+
+    ```javascript
+    // shell/store/features.js
+    export const MULTI_CLUSTER = create('multi-cluster-management', true);
+    export const FLEET         = create('continuous-delivery', true);
+    export const STEVE_CACHE   = create('ui-sql-cache', false);
+    ```
+  </Accordion>
+  <Accordion title="prefs">
+    Persists user preferences (theme, last cluster, namespace filters, etc.) both locally and to the server. Loaded early via `prefs/loadServer` and `prefs/loadCookies`.
+  </Accordion>
+  <Accordion title="growl">
+    Manages the toast notification stack. Capped at 5 simultaneous notifications, each with a configurable timeout.
+
+    ```javascript
+    // Showing a success notification from anywhere in the app
+    this.$store.dispatch('growl/success', {
+      title:   'Resource saved',
+      message: 'Your changes have been applied.',
+      timeout: 5000,
+    });
+    ```
+  </Accordion>
+  <Accordion title="modal">
+    Stores the active modal component name and its props, consumed by the `PromptModal` component.
+  </Accordion>
+  <Accordion title="i18n">
+    Holds all translation strings and the active locale. Translations from extensions are merged in at runtime.
+  </Accordion>
+</AccordionGroup>
+
+---
+
+## Common dispatch patterns
+
+### Fetching all resources of a type
+
+```javascript
+// Fetch all Deployments from the cluster store
+const deployments = await this.$store.dispatch('cluster/findAll', {
+  type: 'apps.deployment',
+});
+
+// Fetch a single resource by ID
+const cluster = await this.$store.dispatch('management/find', {
+  type: 'management.cattle.io.cluster',
+  id:   'local',
+});
+```
+
+### Watching resources over websocket
+
+```javascript
+// Subscribe to live updates for a resource type
+await this.$store.dispatch('cluster/subscribe');
+
+// Watch a specific type for changes
+await this.$store.dispatch('management/watch', {
+  type: 'management.cattle.io.cluster',
+});
+
+// Stop watching
+await this.$store.dispatch('management/watch', {
+  type: 'management.cattle.io.cluster',
+  stop: true,
+});
+```
+
+### Loading schemas
+
+Schemas must be loaded before resources can be fetched. The root store's `loadManagement` action does this automatically for the management and rancher stores:
+
+```javascript
+// shell/store/index.js — loadManagement action (simplified)
+await dispatch('management/loadSchemas', true);
+await dispatch('rancher/loadSchemas', true);
+```
+
+### Reading from the store (getters)
+
+```javascript
+// All resources of a type (already cached)
+const allClusters = this.$store.getters['management/all']('management.cattle.io.cluster');
+
+// Single resource by ID
+const cluster = this.$store.getters['management/byId'](
+  'management.cattle.io.cluster',
+  'local'
+);
+
+// Current product
+const product = this.$store.getters['currentProduct'];
+
+// Current cluster
+const cluster = this.$store.getters['currentCluster'];
+```
+
+---
+
+## Websocket subscriptions and steve-create-worker
+
+Each Steve store maintains a websocket connection to the backend for live resource updates. The `steveCreateWorker` plugin (`shell/plugins/steve-create-worker.js`) runs the websocket message processing in a dedicated web worker to avoid blocking the main thread.
+
+The lifecycle:
+
+<Steps>
+  <Step title="subscribe()">
+    Called after schemas are loaded. Opens the websocket and starts receiving change events.
+  </Step>
+  <Step title="watch({ type })">
+    Registers a watch for a specific resource type so that CREATE / UPDATE / DELETE events are processed and reflected in the store.
+  </Step>
+  <Step title="unsubscribe()">
+    Called on cluster change or logout. Closes the websocket and discards queued events.
+  </Step>
+  <Step title="rehydrateSubscribe()">
+    Called on client-side navigation init (`dashboardClientInit`) to restore subscriptions after a page reload (server-side rendering hydration).
+  </Step>
+</Steps>
+
+The dispatch sequence during a cluster load (from `shell/store/index.js:loadCluster`):
+
+```javascript
+// shell/store/index.js
+commit('cluster/applyConfig', { baseUrl: clusterBase });
+await dispatch('cluster/loadSchemas', true);
+dispatch('cluster/subscribe');
+```
+
+---
+
+## Namespace filtering
+
+The root store maintains `namespaceFilters` state and an `activeNamespaceCache` map used to efficiently check whether a given resource should be displayed:
+
+```javascript
+// Switching the active namespace filter
+this.$store.dispatch('switchNamespaces', {
+  ids: ['ns://my-namespace'],
+  key: clusterId,
+});
+
+// Reading the current namespace filter
+const filters = this.$store.getters['namespaceFilters'];
+
+// Checking if we're showing all namespaces
+const isAll = this.$store.getters['isAllNamespaces'];
+```
+
+<Note>
+The `activeNamespaceCache` is a plain object map (`{ [namespaceId]: true }`) used for O(1) membership checks in list rendering. It is recomputed by the `updateNamespaces` mutation and stored in state to avoid repeated derivation.
+</Note>

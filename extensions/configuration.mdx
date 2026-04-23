@@ -1,0 +1,105 @@
+---
+title: "Extension Configuration: vue.config.js and package.json"
+description: "Set vue.config.js options and package.json annotations, and match @rancher/shell version to your target Rancher release for compatibility."
+---
+
+Two files control how your extension is built and how Rancher handles it at runtime: `vue.config.js` in the development app root, and `package.json` inside your extension package directory.
+
+## `vue.config.js`
+
+The development app root contains a `vue.config.js` that wraps the shell's base configuration. By default it looks like this:
+
+```js
+const config = require('@rancher/shell/vue.config');
+
+module.exports = config(__dirname, {});
+```
+
+You pass an options object as the second argument to customize build behavior.
+
+### The `excludes` option
+
+The `excludes` array tells the dev server not to auto-load specific extension packages. This is useful when you want to test dynamic (runtime) loading without the extension being baked in automatically:
+
+```js
+const config = require('@rancher/shell/vue.config');
+
+module.exports = config(__dirname, {
+  excludes: ['my-app'],
+});
+```
+
+After adding a package name to `excludes` and restarting the dev server, the extension will no longer appear in the UI automatically. You can then load it on demand using the **Developer load** dialog in Rancher's Extensions page.
+
+<Tip>
+  Use `excludes` any time you want to test the dynamic load path without rebuilding your entire app from scratch.
+</Tip>
+
+## Extension `package.json` metadata
+
+Each extension package has its own `package.json` at `./pkg/<name>/package.json`. Beyond the standard npm fields, Rancher reads a `rancher` key that controls compatibility checks and display information.
+
+### `rancher.annotations`
+
+The `annotations` object uses [semver range syntax](https://www.npmjs.com/package/semver/v/6.3.0#ranges) to declare which versions of Kubernetes, Rancher Manager, and the Extensions API your extension supports.
+
+| Annotation | Value type | Description |
+|---|---|---|
+| `catalog.cattle.io/kube-version` | Semver range | Kubernetes version compatibility |
+| `catalog.cattle.io/rancher-version` | Semver range | Rancher Manager version compatibility |
+| `catalog.cattle.io/ui-extensions-version` | Semver range | Extensions API version compatibility |
+| `catalog.cattle.io/display-name` | String | Display name shown on the Extensions page in the Rancher UI |
+
+### Other `rancher` properties
+
+| Property | Value type | Description |
+|---|---|---|
+| `noAuth` | Boolean | When `true`, the extension loads even when the user is not logged in. Requires Rancher 2.9+ and Extensions API v2.0+. |
+
+### Full example
+
+```json
+{
+  "name": "my-package",
+  "description": "my-package plugin description",
+  "version": "0.1.0",
+  "rancher": {
+    "annotations": {
+      "catalog.cattle.io/kube-version": ">= v1.26.0-0 < v1.29.0-0",
+      "catalog.cattle.io/rancher-version": ">= 2.7.7-0 < 2.9.0-0",
+      "catalog.cattle.io/ui-extensions-version": ">= 1.1.0",
+      "catalog.cattle.io/display-name": "My Super Great Extension"
+    },
+    "noAuth": true
+  }
+}
+```
+
+<Warning>
+  Annotations that overlap with shell translation keys or model names will override them **across the entire Rancher UI**, not just within your extension. Use namespaced values wherever possible.
+</Warning>
+
+## `@rancher/shell` version matching
+
+The development app pulls in the Rancher Dashboard shell via the `@rancher/shell` npm package. Each shell version targets a specific Rancher release:
+
+| Shell version | Rancher compatibility |
+|---|---|
+| `0.3.8` | Rancher 2.7.x |
+| `0.5.3` / `1.2.3` | Rancher 2.8.x (Extensions API V1) |
+| `2.0.1` | Rancher 2.9.x (Extensions API V2) |
+| `3.0.0` | Rancher 2.10.x (Extensions API V3) |
+
+When you scaffold with `npm init @rancher/extension@latest`, the `latest` tag targets Rancher v2.10 and installs Shell `3.0.0`. If you need to target an older Rancher version, use the appropriate tag.
+
+<Note>
+  All extension packages within the same development app must use the **same tag**. Mixing tags across packages in one app will cause compatibility errors.
+</Note>
+
+To update all dependencies in an existing extension to match the correct shell version, use the `--update` flag:
+
+```sh
+npm init @rancher/extension@latest my-app --update
+```
+
+For the full compatibility table and details on the Extensions API versioning model, refer to the `@rancher/extension` package changelog on npm.

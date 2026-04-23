@@ -1,0 +1,398 @@
+---
+title: 'Build a hosted Kubernetes provider extension for Rancher'
+description: 'Register a hosted Kubernetes provider UI in Rancher with credential and provisioning components, following the AKS/EKS/GKE pattern with a provisioner class.'
+
+---
+
+A hosted provider extension adds a new managed Kubernetes provider to Rancher's cluster creation and management workflows. Rancher ships built-in UI extensions for AKS, EKS, and GKE using this exact mechanism. You can follow the same pattern to integrate any hosted Kubernetes offering — such as Alibaba Cloud ACK, Oracle OKE, or a custom internal platform.
+
+## What is a hosted provider extension
+
+Unlike product extensions that add new navigation entries, a hosted provider extension integrates directly into Rancher's existing cluster provisioning UI. Once installed and enabled, it appears:
+
+- In **Cluster Management → Clusters → Create**, inside the "Create a cluster in a hosted Kubernetes provider" group.
+- In **Cluster Management → Providers → Hosted Providers**, where administrators can enable or disable it.
+- Optionally in **Cluster Management → Clusters → Import Existing**, if the provisioner opts in.
+
+The extension registers a **provisioner** object rather than a product. The provisioner class describes the provider's identity, icon, label, main component, and visibility rules.
+
+<Note>
+  Hosted provider extensions require Rancher v2.13.0 or later.
+</Note>
+
+## File structure
+
+A hosted provider extension follows this layout:
+
+```
+pkg/
+└── <provisioner-name>/
+    ├── index.ts                          # Extension entry point
+    ├── provisioner.ts                    # Provisioner class definition
+    ├── package.json                      # Extension metadata
+    ├── icon.svg                          # Provider icon
+    ├── cloud-credential/
+    │   └── <provisioner-name>.vue        # Cloud credential form component
+    └── components/
+        └── Cru<ProvisionerName>.vue      # Main create/edit/import component
+```
+
+`importTypes` (called in `index.ts`) automatically discovers and registers the `cloud-credential/<provisioner-name>.vue` file. The main `Cru` component must be explicitly referenced in `provisioner.ts`.
+
+## Walkthrough
+
+<Steps>
+  <Step title="Create index.ts">
+    The entry file registers the provisioner class and the provider icon. It does **not** call `addProduct` or `addRoutes` — hosted providers use a different integration point.
+
+    ```typescript
+    // pkg/my-provider/index.ts
+    import { importTypes } from '@rancher/auto-import';
+    import { IPlugin } from '@shell/core/types';
+    import { MyProvisioner } from './provisioner';
+
+    export default function(plugin: IPlugin): void {
+      // Auto-discovers cloud-credential components and models
+      importTypes(plugin);
+
+      // Attach metadata from package.json
+      plugin.metadata = require('./package.json');
+
+      // Register the provisioner under its ID
+      plugin.register('provisioner', MyProvisioner.ID, MyProvisioner);
+
+      // Register the provider icon (referenced in provisioner.ts)
+      plugin.register('image', 'providers/my-provider.svg', require('./icon.svg'));
+
+      // Set the icon on the metadata as well
+      plugin.metadata.icon = require('./icon.svg');
+    }
+    ```
+
+    The real AKS extension (`pkg/aks/index.ts`) uses this exact structure:
+
+    ```typescript
+    // pkg/aks/index.ts (from source)
+    import { importTypes } from '@rancher/auto-import';
+    import { IPlugin } from '@shell/core/types';
+    import { AKSProvisioner } from './provisioner';
+
+    export default function(plugin: IPlugin): void {
+      importTypes(plugin);
+      plugin.metadata = require('./package.json');
+      plugin.register('provisioner', AKSProvisioner.ID, AKSProvisioner);
+      plugin.metadata.icon = require('./icon.svg');
+    }
+    ```
+  </Step>
+
+  <Step title="Create provisioner.ts">
+    The provisioner class implements `IClusterProvisioner`. Rancher checks the `group` getter to determine that this is a hosted provider, not a node driver.
+
+    ```typescript
+    // pkg/my-provider/provisioner.ts
+    import { IClusterProvisioner, ClusterProvisionerContext } from '@shell/core/types';
+    import CruMyProvider from './components/CruMyProvider.vue';
+    import type { Component } from 'vue';
+    import { isProviderEnabled } from '@shell/utils/settings';
+
+    export class MyProvisioner implements IClusterProvisioner {
+      // The ID must match your operator's config key when possible.
+      // For example, if the operator uses aksConfig, set ID to 'aks'.
+      static ID = 'my-provider';
+
+      constructor(private context: ClusterProvisionerContext) {}
+
+      get id(): string {
+        return MyProvisioner.ID;
+      }
+
+      get icon(): any {
+        return require('./icon.svg');
+      }
+
+      // 'hosted' is the flag that makes Rancher treat this as a hosted provider.
+      // Remove this getter or change it to 'node' to use as a node driver instead.
+      get group(): string {
+        return 'hosted';
+      }
+
+      get label(): string {
+        // Use the store's translation helper for i18n support
+        return this.context.t('myProvider.label');
+      }
+
+      get description(): string {
+        return this.context.t('myProvider.description');
+      }
+
+      // The main component rendered in create/edit/import flows
+      get component(): Component {
+        return CruMyProvider;
+      }
+
+      // Respect the provider's enabled/disabled toggle in Cluster Management → Providers
+      get hidden(): boolean {
+        return !isProviderEnabled(this.context, this.id);
+      }
+
+      // Controls which tabs appear on the cluster detail page
+      get detailTabs(): any {
+        return {
+          machines:     false,
+          logs:         false,
+          registration: false,
+          snapshots:    false,
+          related:      true,
+          events:       false,
+          conditions:   false,
+        };
+      }
+
+      // Set to true to also appear in Cluster Management → Clusters → Import Existing
+      get showImport(): boolean {
+        return true;
+      }
+    }
+    ```
+
+    The AKS (`pkg/aks/provisioner.ts`) and EKS (`pkg/eks/provisioner.ts`) provisioners in the Rancher Dashboard source follow this exact shape. AKS also maps its credential driver:
+
+    ```typescript
+    // pkg/aks/provisioner.ts — mapping azure credentials to the aks provisioner
+    import { mapDriver } from '@shell/store/plugins';
+
+    constructor(private context: ClusterProvisionerContext) {
+      // Cloud credentials of type 'azure' will be offered when this provider
+      // is selected, even though the provisioner ID is 'aks'.
+      mapDriver(this.id, 'azure');
+    }
+    ```
+
+    Use `mapDriver` when the cloud credential type name differs from your provisioner ID. If they already match, you can omit the constructor body.
+
+    ### Provisioner getter reference
+
+    | Getter | Type | Description |
+    |---|---|---|
+    | `id` | `string` | Unique provider identifier. Should match the operator config key. |
+    | `group` | `string` | Must return `'hosted'` to appear in the hosted provider section. |
+    | `label` | `string` | Human-readable provider name shown in the UI. |
+    | `description` | `string` | Shown in the Hosted Providers management table. |
+    | `icon` | `any` | SVG icon for the provider card. |
+    | `component` | `Component` | The Vue component rendered for create/edit/import. |
+    | `hidden` | `boolean` | When `true`, hides the provider even if installed. |
+    | `showImport` | `boolean` | When `true`, adds the provider to the Import Existing flow. |
+    | `detailTabs` | `object` | Controls which tabs are visible on the cluster detail page. |
+  </Step>
+
+  <Step title="Create the cloud credential component">
+    Place a Vue component at `cloud-credential/<provisioner-name>.vue`. `importTypes` discovers it automatically — no manual registration is needed.
+
+    The component receives the cloud credential resource as its `value` prop and must emit `validationChanged` whenever a field changes. Optionally implement an async `test()` method that returns `true` when the credentials are valid; Rancher calls it before allowing the user to save.
+
+    ```vue
+    <!-- cloud-credential/my-provider.vue -->
+    <script lang="ts">
+    import { defineComponent } from 'vue';
+    import LabeledInput from '@components/Form/LabeledInput/LabeledInput.vue';
+
+    export default defineComponent({
+      name: 'MyProviderCloudCredential',
+
+      components: { LabeledInput },
+
+      props: {
+        // Bound to the cloud credential resource
+        value: {
+          type:    Object,
+          default: () => ({}),
+        },
+        // 'view', 'edit', or 'create'
+        mode: {
+          type:    String,
+          default: 'create',
+        },
+      },
+
+      emits: ['validationChanged'],
+
+      computed: {
+        apiKey: {
+          get(): string {
+            return this.value?.decodedData?.apiKey || '';
+          },
+          set(val: string) {
+            this.$set(this.value, 'decodedData', {
+              ...this.value.decodedData,
+              apiKey: val,
+            });
+            this.$emit('validationChanged');
+          },
+        },
+      },
+
+      methods: {
+        // Optional: called before save. Return true to allow saving.
+        async test(): Promise<boolean> {
+          try {
+            // Make an API call to verify the credentials
+            await this.$store.dispatch('management/request', {
+              url:    '/meta/my-provider/validate',
+              method: 'POST',
+              data:   { apiKey: this.value?.decodedData?.apiKey },
+            });
+
+            return true;
+          } catch {
+            return false;
+          }
+        },
+      },
+    });
+    </script>
+
+    <template>
+      <div>
+        <LabeledInput
+          v-model="apiKey"
+          label="API Key"
+          :disabled="mode === 'view'"
+          type="password"
+        />
+      </div>
+    </template>
+    ```
+
+    <Tip>
+      If your provider reuses an existing cloud credential type (e.g. AWS credentials shared between EKS and a node driver), you do not need to create a new credential component. Use `mapDriver` in your provisioner constructor to point to the existing credential ID instead.
+    </Tip>
+  </Step>
+
+  <Step title="Create the main CruProviderName component">
+    This is the component Rancher loads for cluster create, edit, view, and import. It handles all four modes and must be registered explicitly in `provisioner.ts` via the `component` getter.
+
+    The create/edit flow works with two resources in tandem:
+
+    - `this.value` — the `provisioning.cattle.io.cluster` resource (the outer shell).
+    - `this.normanCluster` — the `management.cattle.io.cluster` resource (where most provider config lives).
+
+    ```vue
+    <!-- components/CruMyProvider.vue -->
+    <script lang="ts">
+    import { defineComponent } from 'vue';
+    import { NORMAN } from '@shell/config/types';
+    import { syncUpstreamConfig } from '@shell/utils/kontainer';
+    import CreateEditView from '@shell/mixins/create-edit-view';
+    import CruResource from '@shell/components/CruResource.vue';
+    import SelectCredential from '@shell/edit/provisioning.cattle.io.cluster/SelectCredential.vue';
+
+    const DEFAULT_CLUSTER_CONFIG = {
+      type:             NORMAN.CLUSTER,
+      myProviderConfig: {
+        region: 'us-east-1',
+      },
+    };
+
+    export default defineComponent({
+      name: 'CruMyProvider',
+
+      components: { CruResource, SelectCredential },
+
+      mixins: [CreateEditView],
+
+      data() {
+        return { normanCluster: null as any };
+      },
+
+      async fetch() {
+        if (this.value.id) {
+          // Edit scenario: load the existing management cluster
+          const liveNormanCluster = await this.value.findNormanCluster();
+
+          this.normanCluster = await this.$store.dispatch('rancher/clone', {
+            resource: liveNormanCluster,
+          });
+
+          if (!(this.isNew || this.isInactive)) {
+            // Pull in any config changes made outside of Rancher
+            syncUpstreamConfig('myProvider', this.normanCluster);
+          }
+        } else {
+          // Create scenario: initialise with defaults
+          this.normanCluster = await this.$store.dispatch(
+            'rancher/create',
+            { type: NORMAN.CLUSTER, ...DEFAULT_CLUSTER_CONFIG },
+            { root: true },
+          );
+        }
+      },
+
+      methods: {
+        // Called by CruResource's save button
+        async actuallySave(): Promise<void> {
+          await this.normanCluster.save();
+
+          return await this.normanCluster.waitForCondition('InitialRolesPopulated');
+        },
+      },
+    });
+    </script>
+
+    <template>
+      <CruResource
+        :resource="value"
+        :mode="mode"
+        @finish="actuallySave"
+      >
+        <SelectCredential
+          v-model="normanCluster.myProviderCredentialSecret"
+          :mode="mode"
+          provider="my-provider"
+        />
+
+        <!-- Add your provider-specific configuration fields here -->
+      </CruResource>
+    </template>
+    ```
+
+    <Note>
+      Most provider configuration — such as region, node pool settings, and network options — lives on `normanCluster` (the `management.cattle.io.cluster` object), not on `this.value`. Save `this.normanCluster` rather than `this.value` to persist cluster settings.
+    </Note>
+  </Step>
+</Steps>
+
+## Enabling and disabling the provider
+
+Once installed, your extension appears in **Cluster Management → Providers → Hosted Providers**. Administrators can disable a provider there without uninstalling the extension. The `hidden` getter in your provisioner reads this toggle:
+
+```typescript
+get hidden(): boolean {
+  return !isProviderEnabled(this.context, this.id);
+}
+```
+
+When `hidden` returns `true`, the provider card no longer appears on the cluster creation page.
+
+## Version compatibility
+
+To restrict which Rancher versions your extension supports, add a `catalog.cattle.io/rancher-version` annotation in `pkg/<provisioner-name>/package.json`:
+
+```json
+{
+  "name": "my-provider",
+  "version": "0.1.0",
+  "annotations": {
+    "catalog.cattle.io/rancher-version": ">= 2.13.0-0 < 2.14.0-0"
+  }
+}
+```
+
+## Real-world examples
+
+The Rancher Dashboard repository contains fully working implementations you can read alongside this guide:
+
+- **AKS** — `pkg/aks/` — maps Azure cloud credentials, supports import, uses `mapDriver`.
+- **EKS** — `pkg/eks/` — maps AWS cloud credentials, supports import.
+
+A community example for Alibaba Cloud is available at [github.com/rancher/ali-ui](https://github.com/rancher/ali-ui).

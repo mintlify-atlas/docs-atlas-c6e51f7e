@@ -1,0 +1,130 @@
+---
+title: "Publish a Rancher Extension as a Helm Chart or Container"
+description: "Package and distribute your Rancher extension via Helm charts or Extension Catalog Images using automated GitHub Actions workflows or manual build scripts."
+---
+
+Once your extension is ready, you can publish it so that any Rancher administrator can install it from the Extensions marketplace. Rancher extensions are distributed either as Helm charts hosted in a GitHub Pages repository, or as Extension Catalog Images (ECIs) pushed to a container registry for air-gapped environments.
+
+<Warning>
+The base development app name in your root `package.json` **must** be unique compared to any extension packages in `./pkg/*`. If they match, the "Parse Extension Name" step in the GitHub workflows will fail.
+</Warning>
+
+## Two publishing options
+
+<CardGroup cols={2}>
+  <Card title="Helm Chart" icon="chart-bar" href="#publishing-as-a-helm-chart">
+    Host extension assets on GitHub Pages. Best for public extensions accessible from any Rancher instance.
+  </Card>
+  <Card title="Extension Catalog Image" icon="docker" href="/extensions/advanced/air-gapped-environments">
+    Package as a container image for private registries and air-gapped environments.
+  </Card>
+</CardGroup>
+
+## Publishing as a Helm Chart
+
+### Prerequisites
+
+You need GitHub Pages enabled on your extension repository.
+
+<Steps>
+  <Step title="Create the gh-pages branch">
+    Create a branch called `gh-pages` in your extension's GitHub repository. This is the default target branch used by the provided workflow.
+  </Step>
+  <Step title="Enable GitHub Pages">
+    Go to your repository **Settings** → **Pages**, then set the source to **GitHub Actions**.
+  </Step>
+  <Step title="Ensure your app name is unique">
+    Confirm the `name` field in your root `package.json` differs from every package name under `./pkg/*`.
+  </Step>
+</Steps>
+
+### Automated approach (recommended)
+
+Add a GitHub Actions workflow file at `.github/workflows/build.yaml` in your extension repository:
+
+```yaml .github/workflows/build.yaml
+name: Build and Release Extension Charts
+
+on:
+  workflow_dispatch:
+  release:
+    types: [released]
+
+defaults:
+  run:
+    shell: bash
+    working-directory: ./
+
+jobs:
+  build-extension-charts:
+    uses: rancher/dashboard/.github/workflows/build-extension-charts.yml@master
+    permissions:
+      actions: write
+      contents: write
+      deployments: write
+      pages: write
+    with:
+      target_branch: gh-pages
+      tagged_release: ${{ github.ref_name }}
+```
+
+This reusable workflow publishes your extension charts to `gh-pages` on every **Tagged Release**.
+
+#### Tag naming convention
+
+The release tag must follow this pattern:
+
+```
+<extension-package-folder-name>-<version>
+```
+
+For example, if your package folder is `my-awesome-extension` and the version in `./pkg/my-awesome-extension/package.json` is `1.2.3`, the tag must be:
+
+```
+my-awesome-extension-1.2.3
+```
+
+### Manual approach
+
+Use the `publish-pkgs` script included in your extension's `package.json`:
+
+```bash
+yarn publish-pkgs [options] [plugins]
+```
+
+| Option | Argument | Description |
+|--------|----------|-------------|
+| `-s` | `<repo>` | Destination GitHub repository (`org/name`). Defaults to git origin |
+| `-b` | `<branch>` | Destination GitHub branch |
+| `-t` | `<tag>` | GitHub release tag |
+| `-f` | | Force build even if chart already exists |
+| `-c` | | Build as container image (ECI) instead of Helm chart |
+| `-p` | | Push container images on build |
+| `-r` | `<name>` | Container registry for built images |
+| `-o` | `<name>` | Container registry organization |
+| `-i` | `<prefix>` | Image name prefix (default: `ui-extension-`) |
+
+<Note>
+Manual Helm chart publishing currently only supports **public** GitHub repositories. For private registries, use the [Extension Catalog Image](/extensions/advanced/air-gapped-environments) method instead.
+</Note>
+
+## Consuming the Helm chart in Rancher
+
+Once your extension charts are published to your `gh-pages` branch:
+
+<Steps>
+  <Step title="Add the repository in Rancher">
+    In Rancher, navigate to **local** cluster → **Apps** → **Repositories** → **Create**. Enter your GitHub Pages URL as the Helm repository index URL (e.g. `https://<org>.github.io/<repo>`).
+  </Step>
+  <Step title="Install the extension">
+    Go to **Extensions** in the Rancher hamburger menu. Your extension will appear in the **Available** tab. Click **Install**.
+  </Step>
+</Steps>
+
+## GitLab CI support
+
+For GitLab-hosted extensions, the scaffold includes a `.gitlab-ci.yml` pipeline file (add with `npm init @rancher/extension@latest my-app -l`). The pipeline uses the same Extension Catalog Image build to publish to a container registry instead of GitHub Pages.
+
+<Tip>
+See the [Air-gapped Environments](/extensions/advanced/air-gapped-environments) page for full details on building and importing ECIs for offline Rancher deployments.
+</Tip>

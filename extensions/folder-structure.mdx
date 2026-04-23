@@ -1,0 +1,151 @@
+---
+title: "Extension Folder Structure and Special Directories"
+description: "A reference for the generated extension package layout, the role of each directory, and the auto-import conventions that wire them into the Rancher UI."
+---
+
+After running `npm init @rancher/extension@latest my-app`, you get a development app with one extension package inside `/pkg/my-app/`. This page explains what each directory does and how the Rancher shell discovers and loads the contents automatically.
+
+## Development app layout
+
+```
+my-app/
+├── package.json
+├── vue.config.js
+├── yarn.lock
+└── pkg/
+    └── my-app/
+        ├── package.json
+        ├── index.ts
+        ├── product.ts
+        ├── routing/
+        │   └── extension-routing.js
+        ├── pages/
+        │   └── index.vue
+        ├── models/
+        ├── detail/
+        ├── edit/
+        ├── list/
+        ├── dialog/
+        ├── promptRemove/
+        ├── l10n/
+        ├── chart/
+        ├── cloud-credential/
+        ├── machine-config/
+        └── formatters/
+```
+
+## Core files
+
+### `/pkg/<name>/index.ts`
+
+The main entry point for the extension. This file is called when the extension is loaded into Rancher. It uses `importTypes` to auto-wire the special directories, sets the extension metadata from `package.json`, registers the product definition, and adds Vue routes.
+
+```ts
+import { importTypes } from '@rancher/auto-import';
+import { IPlugin } from '@shell/core/types';
+import extensionRouting from './routing/extension-routing';
+
+export default function (plugin: IPlugin) {
+  importTypes(plugin);
+  plugin.metadata = require('./package.json');
+  plugin.addProduct(require('./product'));
+  plugin.addRoutes(extensionRouting);
+}
+```
+
+The `importTypes(plugin)` call scans the special directories listed below and registers their contents with the shell automatically — you do not need to import each file individually.
+
+### `/pkg/<name>/product.ts`
+
+Defines the product registration: the icon, which store it lives in, its navigation weight, and the route it links to when clicked in the side menu. See the [Extensions API — Products](/extensions/api/overview) reference for all available product options.
+
+### `/pkg/<name>/routing/`
+
+Contains Vue Router route definitions. Export an array of route objects from a file in this directory and pass them to `plugin.addRoutes()` in `index.ts`.
+
+### `/pkg/<name>/pages/`
+
+Vue page components referenced by your routes. These are standard Vue single-file components (`.vue`) and are not auto-imported — you reference them explicitly in your routing file.
+
+## Auto-imported special directories
+
+The following directories are scanned by `importTypes` at load time. Files placed in these directories must follow naming conventions based on the Kubernetes resource type or cloud provider they target.
+
+<AccordionGroup>
+  <Accordion title="models/">
+    Kubernetes resources loaded through the dashboard store are instances of a base resource class. Adding a file named after a resource type here lets you extend or override that class for your extension.
+
+    ```
+    import SteveModel from '@shell/plugins/steve/steve-class';
+
+    export default class MyResource extends SteveModel {
+      // override availableActions, canDelete, detailLocation, etc.
+    }
+    ```
+
+    Common properties to override:
+
+    - `availableActions` — resource actions in kebab menus
+    - `canDelete` — whether the current user can delete this resource
+    - `detailLocation` — route for the resource's detail view
+
+    **Overlapping model names:** if multiple products use the same Kubernetes resource, nest the model in a subfolder named after the Vuex module's `namespace` to scope it correctly. Note that extension model files overwrite shell model files across the entire application — name carefully.
+  </Accordion>
+
+  <Accordion title="detail/, edit/, list/">
+    These directories hold custom CRUD views for Kubernetes resources. Each file should be named after the Kubernetes resource type it targets.
+
+    - `detail/` — shown when viewing a single resource instance
+    - `edit/` — shown when creating or editing a resource
+    - `list/` — shown when listing all instances of a resource type
+  </Accordion>
+
+  <Accordion title="dialog/">
+    Components here are rendered inside the shell's `PromptModal` component. To open a modal, dispatch the `promptModal` action from the dashboard store:
+
+    | Prop | Type | Description |
+    |---|---|---|
+    | `resources` | Array or Object | Optional resources to pass to the modal component |
+    | `componentProps` | Object | Optional additional props for the modal component |
+    | `component` | String | Name of the custom modal component |
+    | `modalWidth` | CSS string | Desired width (default `600px`) |
+    | `modalSticky` | Boolean | Whether to use sticky positioning (default `false`) |
+  </Accordion>
+
+  <Accordion title="promptRemove/">
+    Components here customize the deletion confirmation prompt for specific resource types. Name each file after the resource it targets. These components do not perform the deletion — they let you display additional context (for example, warning that a role is bound to many users) before the user confirms.
+  </Accordion>
+
+  <Accordion title="l10n/">
+    Place YAML translation files here. They are merged with the shell's existing translations at load time. Translation keys that duplicate keys in the shell's translation files will override them **across the entire application**, so scope your keys to your extension's namespace.
+
+    See the [Localization](/internal/localization) page for details on the i18n system.
+  </Accordion>
+
+  <Accordion title="chart/">
+    Components here add custom UI to the Helm install flow. The shell looks up the component by checking two Helm chart annotations in order:
+
+    1. `catalog.cattle.io/ui-component`
+    2. `catalog.cattle.io/release-name` (fallback)
+  </Accordion>
+
+  <Accordion title="cloud-credential/">
+    Components here add provider-specific UI for creating cloud credentials, which are required for cluster provisioning. Name each file after the cloud provider it supports.
+  </Accordion>
+
+  <Accordion title="machine-config/">
+    Components here add provider-specific UI to the RKE2/K3s cluster provisioning page. Name each file after the provider it supports.
+  </Accordion>
+
+  <Accordion title="formatters/">
+    Formatter components control how cell values are displayed in resource list tables. This mirrors the shell's `components/formatter/` directory but is a top-level directory in extensions. See [Defining Products](/extensions/api/overview) for details on attaching a formatter to a table column.
+  </Accordion>
+</AccordionGroup>
+
+## The `**` auto-import convention
+
+Directories marked with `**` in the dashboard's internal documentation require files with specific names — either the Kubernetes resource type name or the cloud provider name — to be discovered correctly. Generic or arbitrary filenames will not be picked up by the auto-import mechanism for those directories.
+
+<Tip>
+  The `assets/` directory (SCSS, images) is **not** auto-imported by extensions. Reference assets explicitly in your Vue components.
+</Tip>

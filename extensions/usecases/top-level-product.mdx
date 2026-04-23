@@ -1,0 +1,271 @@
+---
+title: 'Build a Top-Level Navigation Product for Rancher Dashboard'
+description: 'Learn how to register a new top-level navigation product in Rancher Dashboard, configure its DSL, define routes, and add resource and custom pages.'
+---
+
+A top-level product is an extension that adds a new entry to Rancher's main side navigation, placing it at the same level as built-in products like Cluster Management and Fleet. It is not scoped to any particular cluster, which makes it suitable for global tooling, dashboards, or administrative UIs.
+
+## What is a top-level product
+
+A top-level product appears in the slide-in navigation menu that is always visible in Rancher Dashboard, regardless of which cluster is selected. Because it lives in the `management` store, it can reach management-plane resources across all clusters through a special **blank cluster** (`_`) placeholder in its routes.
+
+Contrast this with a [cluster-level product](/extensions/usecases/cluster-level-product), which is scoped to a specific cluster and lives inside the cluster context navigation.
+
+## Prerequisites
+
+- A generated Rancher extension development app. See the [getting started guide](/extensions/getting-started).
+- Familiarity with Vue Router and TypeScript.
+
+## Walkthrough
+
+<Steps>
+  <Step title="Create index.ts">
+    The entry file bootstraps the extension. It imports types automatically, attaches metadata from `package.json`, registers the product definition, and adds the Vue routes.
+
+    ```typescript
+    // ./index.ts
+    import { importTypes } from '@rancher/auto-import';
+    import { IPlugin } from '@shell/core/types';
+    import extensionRouting from './routing/extension-routing';
+
+    export default function(plugin: IPlugin) {
+      // Auto-import model, detail, edit from the folders
+      importTypes(plugin);
+
+      // Provide extension metadata from package.json
+      plugin.metadata = require('./package.json');
+
+      // Load a product
+      plugin.addProduct(require('./product'));
+
+      // Add Vue Routes
+      plugin.addRoutes(extensionRouting);
+    }
+    ```
+
+    `importTypes` scans the `models/`, `detail/`, and `edit/` folders and automatically registers any files it finds, so you do not have to import each one by hand.
+  </Step>
+
+  <Step title="Create product.ts">
+    `product.ts` exports an `init` function that receives the plugin instance and the Vuex store. Call `$extension.DSL(store, productName)` to get the helpers you need, then describe your product and its pages.
+
+    ```typescript
+    // ./product.ts
+    import { IPlugin } from '@shell/core/types';
+
+    // The blank cluster sentinel routes a top-level product
+    // above any specific cluster context.
+    const BLANK_CLUSTER = '_';
+
+    export function init($extension: IPlugin, store: any) {
+      const YOUR_PRODUCT_NAME = 'myProductName';
+      const YOUR_K8S_RESOURCE_NAME = 'provisioning.cattle.io.cluster';
+      const CUSTOM_PAGE_NAME = 'page1';
+
+      const {
+        product,
+        configureType,
+        virtualType,
+        basicType,
+      } = $extension.DSL(store, YOUR_PRODUCT_NAME);
+
+      // Register as a top-level product in the management store
+      product({
+        icon: 'gear',
+        inStore: 'management',
+        weight: 100,
+        to: {
+          name: `${ YOUR_PRODUCT_NAME }-c-cluster-${ CUSTOM_PAGE_NAME }`,
+          params: {
+            product: YOUR_PRODUCT_NAME,
+            cluster: BLANK_CLUSTER,
+          },
+        },
+      });
+
+      // Map a Kubernetes resource type to a list/detail/edit page
+      configureType(YOUR_K8S_RESOURCE_NAME, {
+        displayName: 'some-custom-name-you-wish-to-assign-to-this-resource',
+        isCreatable: true,
+        isEditable:  true,
+        isRemovable: true,
+        showAge:     true,
+        showState:   true,
+        canYaml:     true,
+        customRoute: {
+          name: `${ YOUR_PRODUCT_NAME }-c-cluster-resource`,
+          params: {
+            product:  YOUR_PRODUCT_NAME,
+            cluster:  BLANK_CLUSTER,
+            resource: YOUR_K8S_RESOURCE_NAME,
+          },
+        },
+      });
+
+      // Register a fully custom page backed by a Vue component
+      virtualType({
+        labelKey: 'some.translation.key',
+        name:     CUSTOM_PAGE_NAME,
+        route:    {
+          name:   `${ YOUR_PRODUCT_NAME }-c-cluster-${ CUSTOM_PAGE_NAME }`,
+          params: {
+            product: YOUR_PRODUCT_NAME,
+            cluster: BLANK_CLUSTER,
+          },
+        },
+      });
+
+      // Add both pages to the side-menu
+      basicType([YOUR_K8S_RESOURCE_NAME, CUSTOM_PAGE_NAME]);
+    }
+    ```
+
+    ### DSL method reference
+
+    | Method | Purpose |
+    |---|---|
+    | `product(opts)` | Registers the product in the navigation and sets its icon, store, weight, and default route. |
+    | `configureType(type, opts)` | Adjusts how a Kubernetes resource type is displayed and which route handles it. |
+    | `virtualType(opts)` | Creates a custom page that has no backing Kubernetes resource. |
+    | `basicType(names)` | Adds the listed types and virtual pages as entries in the side-menu. |
+
+    ### `product()` options
+
+    | Option | Type | Description |
+    |---|---|---|
+    | `icon` | `string` | Icon name from the Rancher icon set (e.g. `'gear'`, `'globe'`). |
+    | `inStore` | `string` | Store to load the product in. Use `'management'` for a top-level product. |
+    | `weight` | `number` | Controls sort order in the nav. Higher numbers appear first. |
+    | `to` | `RouteLocation` | The route the product name link navigates to. |
+
+    <Note>
+      `inStore: 'management'` is what distinguishes a top-level product from a cluster-level one. The management store provides access to resources across all clusters.
+    </Note>
+  </Step>
+
+  <Step title="Define routes">
+    Every page registered with `virtualType` or `configureType` needs a matching Vue Router route. Create `./routing/extension-routing.ts`:
+
+    ```typescript
+    // ./routing/extension-routing.ts
+    import MyCustomPage from '../pages/myCustomPage.vue';
+    import ListResource from '@shell/pages/c/_cluster/_product/_resource/index.vue';
+    import CreateResource from '@shell/pages/c/_cluster/_product/_resource/create.vue';
+    import ViewResource from '@shell/pages/c/_cluster/_product/_resource/_id.vue';
+    import ViewNamespacedResource from '@shell/pages/c/_cluster/_product/_resource/_namespace/_id.vue';
+
+    const BLANK_CLUSTER = '_';
+    const YOUR_PRODUCT_NAME = 'the-name-of-your-product';
+    const CUSTOM_PAGE_NAME = 'page1';
+
+    const routes = [
+      // Custom page route
+      {
+        name:      `${ YOUR_PRODUCT_NAME }-c-cluster-${ CUSTOM_PAGE_NAME }`,
+        path:      `/${ YOUR_PRODUCT_NAME }/c/:cluster/${ CUSTOM_PAGE_NAME }`,
+        component: MyCustomPage,
+        meta:      {
+          product: YOUR_PRODUCT_NAME,
+          cluster: BLANK_CLUSTER,
+        },
+      },
+
+      // Resource list view
+      {
+        name:      `${ YOUR_PRODUCT_NAME }-c-cluster-resource`,
+        path:      `/${ YOUR_PRODUCT_NAME }/c/:cluster/:resource`,
+        component: ListResource,
+        meta:      {
+          product: YOUR_PRODUCT_NAME,
+          cluster: BLANK_CLUSTER,
+        },
+      },
+
+      // Resource create view
+      {
+        name:      `${ YOUR_PRODUCT_NAME }-c-cluster-resource-create`,
+        path:      `/${ YOUR_PRODUCT_NAME }/c/:cluster/:resource/create`,
+        component: CreateResource,
+        meta:      {
+          product: YOUR_PRODUCT_NAME,
+          cluster: BLANK_CLUSTER,
+        },
+      },
+
+      // Resource detail/edit view
+      {
+        name:      `${ YOUR_PRODUCT_NAME }-c-cluster-resource-id`,
+        path:      `/${ YOUR_PRODUCT_NAME }/c/:cluster/:resource/:id`,
+        component: ViewResource,
+        meta:      {
+          product: YOUR_PRODUCT_NAME,
+          cluster: BLANK_CLUSTER,
+        },
+      },
+
+      // Namespaced resource detail view
+      {
+        name:      `${ YOUR_PRODUCT_NAME }-c-cluster-resource-namespace-id`,
+        path:      `/${ YOUR_PRODUCT_NAME }/:cluster/:resource/:namespace/:id`,
+        component: ViewNamespacedResource,
+        meta:      {
+          product: YOUR_PRODUCT_NAME,
+          cluster: BLANK_CLUSTER,
+        },
+      },
+    ];
+
+    export default routes;
+    ```
+
+    <Tip>
+      Keep `YOUR_PRODUCT_NAME` in a shared config file and import it in both `product.ts` and `extension-routing.ts`. Route names must match exactly between the two files, and typos are a common source of navigation bugs.
+    </Tip>
+  </Step>
+
+  <Step title="Create a page component">
+    Create `./pages/myCustomPage.vue` — a standard Vue single-file component. The shell provides layout components you can use to match Rancher's look and feel:
+
+    ```vue
+    <!-- ./pages/myCustomPage.vue -->
+    <script lang="ts">
+    import { defineComponent } from 'vue';
+
+    export default defineComponent({
+      name: 'MyCustomPage',
+    });
+    </script>
+
+    <template>
+      <div class="my-custom-page">
+        <h1>My Custom Page</h1>
+        <p>Content goes here.</p>
+      </div>
+    </template>
+
+    <style lang="scss" scoped>
+    .my-custom-page {
+      padding: 20px;
+    }
+    </style>
+    ```
+  </Step>
+</Steps>
+
+## How it appears in the UI
+
+After loading the extension, your product name appears in the main slide-in navigation menu alongside built-in products. Clicking it navigates to the default `to` route you configured — in the example above, the custom page. The side-menu within the product lists the resource page and the custom page as defined by `basicType`.
+
+## Route naming convention
+
+Top-level product routes follow this pattern:
+
+```
+{PRODUCT_NAME}-c-cluster-{PAGE_NAME}
+```
+
+The `:cluster` segment in the path is always filled with the blank cluster value `_` because a top-level product does not operate within a specific cluster context.
+
+## Full working example
+
+A deployable example is available in the [Rancher UI plugin examples repository](https://github.com/rancher/ui-plugin-examples). Follow the README to add it to your Rancher Dashboard instance.

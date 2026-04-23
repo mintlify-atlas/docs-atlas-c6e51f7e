@@ -1,0 +1,176 @@
+---
+title: "Kubernetes API Resources, Schemas, and Steve's Type System"
+description: "How Rancher Dashboard discovers Kubernetes API resources via the Steve API, the schema-driven type system, CRD support, and user permission checks."
+---
+
+The Rancher Dashboard uses a schema-driven type system to discover and interact with Kubernetes API resources. Every resource the UI renders — from built-in workloads to custom CRDs — is described by a schema fetched from the Steve API and cached in Vuex.
+
+## How the dashboard discovers API resources
+
+Rancher exposes resources through two main APIs:
+
+- **Steve** (`/v1`) — the modern API used by the `cluster` and `management` stores. It natively proxies Kubernetes API groups and resources.
+- **Norman** (`/v3`) — the legacy API used by the `rancher` store for older global and some cluster-level resources.
+
+When you connect to a cluster, the dashboard fetches all available schemas in bulk and caches them in the relevant Vuex store. No individual discovery calls are made per resource type at runtime.
+
+<Note>
+The Rancher API documentation for supported endpoints is available at the [Rancher Manager API quickstart](https://ranchermanager.docs.rancher.com/v2.8/api/quickstart).
+</Note>
+
+## The schema-driven type system
+
+### What a schema contains
+
+A schema describes everything the dashboard needs to know about a resource type:
+
+- Which HTTP operations are permitted (`resourceFields`, `collectionMethods`, `resourceMethods`)
+- What actions are available (`resourceActions`, `collectionActions`)
+- Metadata about the API group and resource name
+
+This drives conditional rendering throughout the UI — edit buttons, delete actions, and which resources appear in the sidebar are all gated by the schema.
+
+### Fetching a schema synchronously
+
+Schemas are cached after the initial bulk fetch, so they can be retrieved synchronously via a Vuex getter anywhere in the app:
+
+```typescript
+import { POD } from '@shell/config/types';
+
+// Inside a component
+const podSchema = this.$store.getters['cluster/schemaFor'](POD);
+
+// Inside a model (using the $ shorthand)
+const schema = this.$getters['schemaFor'](this.type);
+```
+
+<Warning>
+Schema type strings in `/config/types.js` must be **singular**, not plural. A plural string will cause `schemaFor` to return `undefined`.
+</Warning>
+
+### Checking user permissions
+
+Schemas also encode what the signed-in user is allowed to do. The presence or absence of a schema for a given type is itself an authorization signal:
+
+```typescript
+// Check access before dispatching an expensive findAll
+const hasAccess = this.$store.getters['cluster/schemaFor'](type);
+
+return hasAccess
+  ? this.$store.dispatch('cluster/findAll', { type })
+  : Promise.resolve([]);
+```
+
+Schemas control:
+
+- Which resource types appear in the cluster explorer sidebar
+- Whether "Create", "Edit", and "Delete" buttons are rendered
+- Which bulk actions are available in resource tables
+
+You can inspect the raw schema for any type at:
+
+```
+https://<rancher-url>/v1/schema/<resource-type>
+```
+
+For example: `https://my-rancher.example/v1/schema/provisioning.cattle.io.clusters`
+
+## CRDs and automatic discovery
+
+Because the Steve API proxies the Kubernetes API server directly, any CustomResourceDefinition installed in the cluster automatically becomes a schema in the `cluster` store. No dashboard code changes are required for a CRD to appear in the UI.
+
+<Tip>
+CRD-backed resources get the default list and YAML-edit experience out of the box. Add a file to `/shell/list/` for a custom list view, or to `/shell/edit/` for a custom create/edit form.
+</Tip>
+
+## API groups, resource names, and dashboard types
+
+Kubernetes organizes resources into API groups (e.g., `apps`, `batch`, `networking.k8s.io`). The dashboard maps these to type strings in the format `<group>/<resource>`, which are the keys used in `/shell/config/types.js`:
+
+```typescript
+// shell/config/types.js (examples)
+export const POD                = 'v1.pod';
+export const DEPLOYMENT         = 'apps.deployment';
+export const CLUSTER_ROLE       = 'rbac.authorization.k8s.io.clusterrole';
+```
+
+Types are used to:
+
+- Build the sidebar navigation via the `type-map` store
+- Determine which model class to instantiate via `classify`
+- Route find/findAll actions to the correct API endpoint
+
+<Note>
+To get a human-readable label for a type, use `store.getters['type-map/labelFor']({ id: TYPE }, count)`. Avoid `i18n/t` with a type key directly — it does not trim whitespace and breaks on types containing `.`.
+</Note>
+
+## Vuex stores
+
+<CardGroup cols={2}>
+  <Card title="cluster store" icon="server">
+    Resources for the currently selected cluster. Switches automatically when the user changes clusters. Uses the Steve API (`/v1`).
+  </Card>
+  <Card title="management store" icon="globe">
+    Global Rancher resources (settings, users, global roles). Uses the Steve API (`/v1`).
+  </Card>
+  <Card title="rancher store" icon="archive">
+    Legacy Norman API (`/v3`) resources. Some cluster-level resources live here instead of in the cluster store.
+  </Card>
+  <Card title="type-map store" icon="map">
+    Meta-information about all resource types available to the current user and how they should be displayed in the UI.
+  </Card>
+</CardGroup>
+
+### Accessing the store from models and components
+
+| Location | Purpose | API |
+|---|---|---|
+| Model (`/models/`) | Dispatch action | `this.$dispatch('cluster/find', ...)` |
+| Model (`/models/`) | Read getter (same store) | `this.$getters['schemaFor'](type)` |
+| Model (`/models/`) | Read getter (root) | `this.$rootGetters['productId']` |
+| Component | Dispatch action | `this.$store.dispatch('cluster/findAll', ...)` |
+| Component | Read getter | `this.$store.getters['rancher/byId'](TYPE, id)` |
+
+## Resource models
+
+API responses are plain JSON objects. The `classify` function (`plugins/dashboard-store/classify.js`) converts them into ES6 class instances so that model methods like `nameDisplay`, `setLabels`, and `save` are available.
+
+### Model hierarchy
+
+<AccordionGroup>
+  <Accordion title="SteveModel — standard Kubernetes types">
+    Use for workloads, secrets, config maps, and any resource where `name`, `description`, and labels live under `metadata`. Extends `HybridModel`.
+
+    ```typescript
+    // shell/models/v1.pod.js
+    import SteveModel from '@shell/plugins/steve/steve-class';
+
+    export default class Pod extends SteveModel {
+      get displayImage() {
+        return this.spec?.containers?.[0]?.image;
+      }
+    }
+    ```
+  </Accordion>
+  <Accordion title="HybridModel — legacy Rancher Steve types">
+    Use for older `management.cattle.io` types loaded via Steve. Name and description are at the root; labels are under `metadata`.
+  </Accordion>
+  <Accordion title="NormanModel — Norman API types">
+    Use for types loaded via Norman (`/v3`). Name, description, and labels are all at the root of the object.
+  </Accordion>
+</AccordionGroup>
+
+<Warning>
+Do not extend `Resource` (the base class in `plugins/dashboard-store/resource-class.js`) directly. Always extend `SteveModel`, `HybridModel`, or `NormanModel`.
+</Warning>
+
+## Debugging schemas and resources
+
+When inspecting a resource in the browser console, the Proxy wrapper can obscure the actual data. Use this pattern to see the plain object:
+
+```javascript
+// In browser DevTools
+JSON.parse(JSON.stringify(resource))
+```
+
+In templates, `{{ resource }}` calls the `toString` method on the resource instance, which prints a simplified representation rather than the full object.

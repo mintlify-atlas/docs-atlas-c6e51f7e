@@ -1,0 +1,250 @@
+---
+title: "Vue Router Setup and Route Structure in Rancher Dashboard"
+description: "How routes are defined, organized by cluster context and auth state, extended by plugins, and guarded by navigation middleware in the Rancher Dashboard."
+---
+
+The Rancher Dashboard uses Vue Router (v4) with HTML5 history mode. All core routes are defined in `shell/config/router/routes.js` and the router is instantiated in `shell/config/router/index.js`. Extensions can add additional routes at runtime without modifying core files.
+
+## Router instantiation
+
+```javascript
+// shell/config/router/index.js
+import { createRouter, createWebHistory } from 'vue-router';
+import Routes from '@shell/config/router/routes';
+import { installNavigationGuards } from '@shell/config/router/navigation-guards';
+import { extendRouter as ER } from '@shell/plugins/extend-router';
+
+export const routerOptions = {
+  history: createWebHistory(process.env.routerBase || '/'),
+  base:    process.env.routerBase || '/',
+  routes:  Routes,
+};
+
+export function extendRouter(config, context) {
+  const router = createRouter({ ...routerOptions, base });
+
+  ER(router);                           // allows extensions to add routes
+  installNavigationGuards(router, context);
+
+  return router;
+}
+```
+
+---
+
+## Route structure
+
+Routes are organized into named layout groups. Each group uses a different top-level shell template component as its layout.
+
+### Unauthenticated routes
+
+These routes are reachable without a valid session. They use the `unauthenticated` layout template.
+
+| Name | Path | Component |
+|---|---|---|
+| `auth-login` | `/auth/login` | `pages/auth/login.vue` |
+| `auth-logout` | `/auth/logout` | `pages/auth/logout.vue` |
+| `auth-setup` | `/auth/setup` | `pages/auth/setup.vue` |
+| `auth-verify` | `/auth/verify` | `pages/auth/verify.vue` |
+
+### Global / management routes
+
+These routes require authentication but do not operate within a specific cluster context. They use the `default`, `plain`, or `home` layout.
+
+```javascript
+// shell/config/router/routes.js (excerpt)
+{
+  path:      '/home',
+  component: () => interopDefault(import('@shell/pages/home.vue')),
+  name:      'home'
+},
+{
+  path:      '/about',
+  component: () => interopDefault(import('@shell/pages/about.vue')),
+  name:      'about'
+},
+{
+  path:      '/prefs',
+  component: () => interopDefault(import('@shell/pages/prefs.vue')),
+  name:      'prefs'
+},
+{
+  path:      '/clusters',
+  component: () => interopDefault(import('@shell/pages/clusters/index.vue')),
+  name:      'clusters'
+},
+```
+
+### Cluster-context routes (`/c/:cluster/...`)
+
+The vast majority of the dashboard lives under `/c/:cluster/`. The `:cluster` parameter is the ID of the selected `management.cattle.io.cluster` resource. Visiting `/c/:cluster` redirects to `/c/:cluster/explorer`.
+
+```javascript
+{
+  path: '/c/:cluster',
+  name: 'c-cluster',
+  redirect(to) {
+    return { name: 'c-cluster-explorer', params: { ...to.params } };
+  }
+},
+{
+  path:      '/c/:cluster/explorer',
+  component: () => interopDefault(import('@shell/pages/c/_cluster/explorer/index.vue')),
+  name:      'c-cluster-explorer'
+},
+```
+
+#### Generic product/resource routes
+
+Most resource CRUD views are handled by a small set of wildcard routes that delegate to the type-map and custom view components:
+
+| Route name | Path | Purpose |
+|---|---|---|
+| `c-cluster-product` | `/c/:cluster/:product` | Product index page |
+| `c-cluster-product-resource` | `/c/:cluster/:product/:resource` | Resource list view |
+| `c-cluster-product-resource-create` | `/c/:cluster/:product/:resource/create` | Create form |
+| `c-cluster-product-resource-id` | `/c/:cluster/:product/:resource/:id` | Detail/edit view |
+| `c-cluster-product-resource-namespace-id` | `/c/:cluster/:product/:resource/:namespace/:id` | Namespaced detail/edit view |
+
+<Note>
+Routes are resolved in the order they appear in `routes.js`. More specific routes (e.g., `/c/:cluster/apps/charts`) must appear **before** the generic wildcard routes (`/c/:cluster/:product/:resource`) or they will never match.
+</Note>
+
+### Named product-specific routes
+
+Products that need custom pages beyond the generic CRUD flow define named routes directly:
+
+```javascript
+// Apps & Marketplace
+{ path: '/c/:cluster/apps/charts',         name: 'c-cluster-apps-charts' },
+{ path: '/c/:cluster/apps/charts/chart',   name: 'c-cluster-apps-charts-chart' },
+{ path: '/c/:cluster/apps/charts/install', name: 'c-cluster-apps-charts-install' },
+
+// Fleet
+{ path: '/c/:cluster/fleet', name: 'c-cluster-fleet', component: ... },
+
+// Auth / Users & Authentication
+{ path: '/c/:cluster/auth/config',  name: 'c-cluster-auth-config' },
+{ path: '/c/:cluster/auth/roles',   name: 'c-cluster-auth-roles' },
+```
+
+### Install-redirect routes
+
+Products that require an optional Helm chart to be installed (Monitoring, Logging, Backup, etc.) use the `installRedirectRouteMeta` helper. If the chart is not installed, navigating to the route redirects the user to the Marketplace installer:
+
+```javascript
+// shell/config/router/routes.js
+{
+  path: '/c/:cluster/monitoring',
+  name: 'c-cluster-monitoring',
+  meta: { ...installRedirectRouteMeta(MONITORING_NAME, MONITORING_CHART_NAME) }
+},
+```
+
+---
+
+## Route naming conventions
+
+Route names follow a predictable `kebab-case` pattern derived from the URL segments, with `:param` segments represented by their parameter name:
+
+| Path | Route name |
+|---|---|
+| `/c/:cluster/explorer` | `c-cluster-explorer` |
+| `/c/:cluster/:product/:resource` | `c-cluster-product-resource` |
+| `/c/:cluster/:product/:resource/:namespace/:id` | `c-cluster-product-resource-namespace-id` |
+| `/auth/login` | `auth-login` |
+
+Dynamic parameter segments use their literal name without the `:` prefix (`:cluster` → `cluster`, `:resource` → `resource`).
+
+---
+
+## Navigation guards
+
+Navigation guards are installed in a specific order inside `shell/config/router/navigation-guards/index.js`. Each guard is a separate module that exports an `install(router, context)` function:
+
+```javascript
+// shell/config/router/navigation-guards/index.js
+const navigationGuardInstallers = [
+  installLoadInitialSettings,
+  installAttemptFirstLogin,
+  installAuthentication,
+  installProducts,      // applyProducts + setProduct
+  installClusters,      // loadCluster
+  installRuntimeExtensionRoute,
+  installI18N,
+  installHandleInstallRedirect,
+  installPageTitle,
+  installRecordLastRoute,
+  installServerUpgradeGrowl,
+];
+```
+
+<Warning>
+The order of guard installation matters. `installAuthentication` must run before `installProducts` because product loading depends on a valid session. Do not reorder guards without understanding the dependency chain.
+</Warning>
+
+### Key guards explained
+
+<AccordionGroup>
+  <Accordion title="installAuthentication">
+    Checks for a valid session cookie. Redirects unauthenticated requests to `/auth/login`, preserving the original URL in `localStorage` so the user is sent back after login.
+  </Accordion>
+  <Accordion title="installProducts">
+    Calls `applyProducts(store, extension)` to load all product config files, then calls `setProduct(store, to)` to set the active product based on the destination route.
+
+    ```javascript
+    // shell/config/router/navigation-guards/products.js
+    export async function loadProducts(to, from, next, { store }) {
+      store.dispatch('gcRouteChanged', to);
+      await applyProducts(store, store.$extension);
+      setProduct(store, to);
+      next();
+    }
+    ```
+  </Accordion>
+  <Accordion title="installClusters">
+    Calls `store.dispatch('loadCluster', ...)` when the `:cluster` param changes. Handles subscribing to the new cluster's websocket feed and unsubscribing from the previous one.
+  </Accordion>
+  <Accordion title="installLoadInitialSettings">
+    Fetches settings, feature flags, and schemas needed before the first page render. Runs only once per session.
+  </Accordion>
+  <Accordion title="installPageTitle">
+    Sets `document.title` after each successful navigation based on the current product and resource type.
+  </Accordion>
+  <Accordion title="installRecordLastRoute">
+    Persists the last visited route to `localStorage` so that the dashboard can restore the user's location after a reload.
+  </Accordion>
+</AccordionGroup>
+
+---
+
+## Adding routes via extensions
+
+Extensions add routes at runtime through the `extendRouter` hook provided by `shell/plugins/extend-router`. The extension registers its routes when the plugin is installed, before the navigation guards run for the first time:
+
+```javascript
+// In an extension's index.js
+export function init(plugin, store) {
+  plugin.addRoute({
+    name:      'my-extension-page',
+    path:      '/c/:cluster/my-extension',
+    component: () => import('./pages/MyPage.vue'),
+  });
+}
+```
+
+The `installRuntimeExtensionRoute` guard resolves dynamically registered extension routes during navigation, so routes added after initial load are still matched correctly.
+
+---
+
+## Route metadata
+
+Routes can carry arbitrary `meta` fields used by guards and page components:
+
+| Meta key | Type | Purpose |
+|---|---|---|
+| `requiresAuthentication` | `boolean` | Triggers auth redirect if session is missing |
+| `asyncSetup` | `boolean` | Tells the page component to await an async `setup()` before rendering |
+| `detailLocation` | `string` | Override for the "back to list" route after editing |
+| `doneOverride` | `string` | Route to navigate to after a create/edit completes |
+| `nav` | `string` | Route path used to highlight the correct sidebar item |

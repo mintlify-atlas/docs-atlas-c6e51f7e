@@ -1,0 +1,423 @@
+---
+title: "Building Forms: Components, Validation, and CruResource"
+description: "Use LabeledInput, LabeledSelect, and CruResource components with the mode prop, form-validation mixin, and API error display in Rancher Dashboard forms."
+
+---
+
+Rancher Dashboard provides a set of reusable form components and a standardized create/edit pattern built around the `CruResource` component and `CreateEditView` mixin. This architecture is designed to support both guided form editing and direct YAML editing through the same code path.
+
+## Form components
+
+All form components live in `shell/components/form/`. The most commonly used components are:
+
+<CardGroup cols={2}>
+  <Card title="LabeledInput" icon="text-cursor-input">
+    Text input with a floating label. Accepts `rules` for inline validation and `v-focus` for auto-focus.
+  </Card>
+  <Card title="LabeledSelect" icon="chevron-down">
+    Dropdown select with a floating label. Also accepts `rules` for inline validation.
+  </Card>
+  <Card title="Checkbox" icon="square-check">
+    Standard checkbox control with label support.
+  </Card>
+  <Card title="KeyValue" icon="key">
+    Dynamic key-value pair editor, used for labels, annotations, and environment variables.
+  </Card>
+  <Card title="ArrayList" icon="list">
+    Editable list of string values with add/remove controls.
+  </Card>
+  <Card title="UnitInput" icon="ruler">
+    Numeric input with a unit suffix selector (CPU, memory, storage).
+  </Card>
+  <Card title="NameNsDescription" icon="tag">
+    Combined name, namespace, and description fields for resource creation forms.
+  </Card>
+  <Card title="Password" icon="lock">
+    Password input with show/hide toggle.
+  </Card>
+</CardGroup>
+
+Other available components in `shell/components/form/` include `ArrayList`, `ArrayListGrouped`, `ColorInput`, `Conditions`, `EnvVars`, `FileSelector`, `GitPicker`, `HealthCheck`, `MatchExpressions`, `NodeAffinity`, `NodeScheduling`, `Ports`, `SecretSelector`, `Tolerations`, and many more domain-specific editors.
+
+## The CruResource component
+
+`CruResource` is the standard wrapper for all create/edit forms. It provides:
+
+- Cancel and Save buttons
+- Error display at the bottom of the form (for API errors and unreported validation errors)
+- Read-only mode when `as=config` is in the query string
+- Integration with the `form-validation` mixin for disabling the Save button
+
+### Basic CruResource form
+
+```javascript
+// shell/edit/my-resource.vue
+import CreateEditView from '@shell/mixins/create-edit-view/impl';
+import FormValidation from '@shell/mixins/form-validation';
+import CruResource from '@shell/components/CruResource.vue';
+import LabeledInput from '@shell/components/form/LabeledInput';
+import { exceptionToErrorsArray } from '@shell/utils/error';
+
+export default {
+  components: { CruResource, LabeledInput },
+  mixins:     [CreateEditView, FormValidation],
+
+  data() {
+    return {
+      fvFormRuleSets: [
+        { path: 'metadata.name', rules: ['required'] },
+        { path: 'spec.replicas', rules: ['required', 'positiveInteger'] }
+      ]
+    };
+  }
+};
+```
+
+```html
+<template>
+  <CruResource
+    :resource="value"
+    :errors="fvUnreportedValidationErrors"
+    :validation-passed="fvFormIsValid"
+  >
+    <LabeledInput
+      v-focus
+      v-model="value.metadata.name"
+      label="Name"
+      :rules="fvGetAndReportPathRules('metadata.name')"
+    />
+    <LabeledInput
+      v-model.number="value.spec.replicas"
+      label="Replicas"
+      type="number"
+      :rules="fvGetAndReportPathRules('spec.replicas')"
+    />
+  </CruResource>
+</template>
+```
+
+### Required imports for an edit component
+
+```typescript
+import CreateEditView from '@shell/mixins/create-edit-view/impl';
+import { exceptionToErrorsArray } from '@shell/utils/error';
+import CruResource from '@shell/components/CruResource.vue';
+```
+
+## The mode prop pattern
+
+The `mode` and `as` query parameters control what `ResourceDetail` renders. They are surfaced to components via the `CreateEditView` mixin.
+
+### View and edit modes
+
+| `mode` | `as` | Rendered content |
+|---|---|---|
+| _(unset)_ | _(unset)_ | View YAML or custom Detail component |
+| _(unset)_ | `config` | Custom Edit component in read-only mode |
+| `edit` | _(unset)_ | Custom Edit component |
+| `edit` | `yaml` | Raw YAML editor |
+
+### Create modes
+
+| `mode` | `as` | Rendered content |
+|---|---|---|
+| _(unset)_ | `yaml` | YAML editor in create mode |
+| `edit` | _(unset)_ | Custom Edit component in create mode |
+| `clone` | _(unset)_ | Custom Edit component pre-populated from an existing resource |
+
+Use the `mode` value in your component to conditionally show or hide fields:
+
+```javascript
+import { _CREATE, _EDIT, _VIEW } from '@shell/config/query-params';
+
+computed: {
+  isCreate() {
+    return this.mode === _CREATE;
+  },
+  isView() {
+    return this.mode === _VIEW;
+  }
+}
+```
+
+## Validation
+
+### Field-level validation with rules
+
+`LabeledInput` and `LabeledSelect` both accept a `rules` prop — an array of functions that validate the current field value. Each rule function receives the field value and returns either `undefined` (valid) or an error string (invalid):
+
+```typescript
+// A simple custom rule
+const mustBeHttps = (val) => {
+  if (val && !val.startsWith('https://')) {
+    return 'URL must start with https://';
+  }
+  return undefined;
+};
+```
+
+Built-in validators are in `shell/utils/validators/formRules`. Pass them directly to `rules`:
+
+```html
+<LabeledInput
+  v-model="value.spec.url"
+  label="Server URL"
+  :rules="[mustBeHttps]"
+/>
+```
+
+### Form-level validation with the `form-validation` mixin
+
+The `form-validation` mixin (`shell/mixins/form-validation.js`) coordinates validation across the entire form. It provides:
+
+- `fvFormIsValid` — computed boolean for disabling the Save button
+- `fvUnreportedValidationErrors` — errors not shown inline (passed to `CruResource` `:errors`)
+- `fvGetPathRules(path)` — returns the rule array for a path (does not trigger reporting)
+- `fvGetAndReportPathRules(path)` — returns the rule array and marks the path as "touched" so errors display on blur
+
+<Steps>
+  <Step title="Import and register the mixin">
+    ```javascript
+    import FormValidation from '@shell/mixins/form-validation';
+
+    export default {
+      mixins: [CreateEditView, FormValidation],
+      // ...
+    };
+    ```
+  </Step>
+  <Step title="Define fvFormRuleSets">
+    ```javascript
+    data() {
+      return {
+        fvFormRuleSets: [
+          { path: 'metadata.name',   rules: ['required'] },
+          { path: 'spec.targetPort', rules: ['required', 'portNumber'] }
+        ]
+      };
+    }
+    ```
+  </Step>
+  <Step title="Wire up CruResource props">
+    ```html
+    <CruResource
+      :resource="value"
+      :errors="fvUnreportedValidationErrors"
+      :validation-passed="fvFormIsValid"
+    >
+    ```
+  </Step>
+  <Step title="Bind rules to input components">
+    Use `fvGetAndReportPathRules` on fields that should show errors as the user types. Use `fvGetPathRules` for read-only checks without side effects.
+
+    ```html
+    <LabeledInput
+      v-model="value.metadata.name"
+      label="Name"
+      :rules="fvGetAndReportPathRules('metadata.name')"
+    />
+    ```
+  </Step>
+</Steps>
+
+<Tip>
+Read the comments in `shell/mixins/form-validation.js` thoroughly before implementing. The mixin has several nuances around when errors are shown and how `fvExtraRules` can inject component-context validators.
+</Tip>
+
+### Injecting component-context validators
+
+If a rule needs access to component data (e.g., to check uniqueness against an already-loaded list), use the `fvExtraRules` computed property:
+
+```javascript
+computed: {
+  fvExtraRules() {
+    return {
+      uniqueName: (val) => {
+        const taken = this.existingNames.includes(val);
+        return taken ? 'Name is already taken' : undefined;
+      }
+    };
+  }
+}
+```
+
+Reference the extra rule by key in `fvFormRuleSets`:
+
+```javascript
+fvFormRuleSets: [
+  { path: 'metadata.name', rules: ['required', 'uniqueName'] }
+]
+```
+
+### Validation errors on inactive tabs
+
+When a field with a validation error is on a tab that is not currently active, the user cannot see the inline error. Signal the error state on the `Tab` component itself:
+
+```html
+<Tabs>
+  <Tab title="General" name="general" :error="generalTabHasError">
+    <!-- fields -->
+  </Tab>
+  <Tab title="Advanced" name="advanced" :error="advancedTabHasError">
+    <!-- fields -->
+  </Tab>
+</Tabs>
+```
+
+## Custom model validators
+
+For validation logic that belongs to the resource model rather than a specific form, add `customValidationRules` to the model class:
+
+<Steps>
+  <Step title="Create the validator function">
+    ```javascript
+    // shell/utils/validators/my-resource.js
+    export function myValidator(value, getters, errors, validatorArgs, displayKey) {
+      if (!value || value.length < 3) {
+        errors.push(
+          getters['i18n/t']('validation.myResource.tooShort', { field: displayKey })
+        );
+      }
+    }
+    ```
+  </Step>
+  <Step title="Export from custom-validators.js">
+    ```diff
+    // shell/utils/custom-validators.js
+    + import { myValidator } from '@shell/utils/validators/my-resource';
+
+    export default {
+      // ...existing validators
+    + myValidator
+    };
+    ```
+  </Step>
+  <Step title="Reference in the model">
+    ```javascript
+    // shell/models/my-resource.js
+    get customValidationRules() {
+      return [
+        {
+          path:      'spec.name',
+          required:  true,
+          validators: ['myValidator']
+        },
+        {
+          path:      'spec.count',
+          validators: [`myValidator:${ this.metadata.name }`]
+        }
+      ];
+    }
+    ```
+
+    Validation rule properties:
+
+    | Key | Type | Description |
+    |---|---|---|
+    | `path` | string | Dot-notation path to the model property |
+    | `required` | boolean | Asserts the property has a value |
+    | `nullable` | boolean | Allows `null` as a valid value |
+    | `translationKey` | string | i18n key for the field label |
+    | `type` | string | Built-in validation rule name |
+    | `validators` | string\[\] | Custom validator function names (with optional `:arg` suffixes) |
+  </Step>
+</Steps>
+
+## Displaying API errors
+
+The `CruResource` `:errors` prop accepts an array of error strings. Use `exceptionToErrorsArray` to normalize any caught exception from a store dispatch or direct API call into this format:
+
+```typescript
+import { exceptionToErrorsArray } from '@shell/utils/error';
+
+async save(buttonCb) {
+  try {
+    await this.value.save();
+    buttonCb(true);
+    this.done();
+  } catch (e) {
+    this.errors = exceptionToErrorsArray(e);
+    buttonCb(false);
+  }
+}
+```
+
+Errors are displayed as a list below the Save button, each identifying the affected field by name.
+
+## Forms without CruResource
+
+In situations where `CruResource` is not applicable (modal dialogs, embedded forms, or non-Kubernetes data), use `AsyncButton` with a manual save method:
+
+```typescript
+import AsyncButton from '@shell/components/AsyncButton';
+import { _CREATE } from '@shell/config/query-params';
+import { exceptionToErrorsArray } from '@shell/utils/error';
+
+export default {
+  components: { AsyncButton },
+  data() {
+    return {
+      errors: [],
+      mode:   _CREATE,
+      value:  { name: '' }
+    };
+  },
+  methods: {
+    async onSubmit(buttonCb) {
+      try {
+        await this.value._save();
+        buttonCb(true);
+      } catch (e) {
+        this.errors = exceptionToErrorsArray(e);
+        buttonCb(false);
+      }
+    }
+  }
+};
+```
+
+```html
+<AsyncButton
+  :disabled="!validationPassed"
+  :mode="mode"
+  @click="onSubmit"
+/>
+```
+
+When the resource value is not automatically provided by the route (because the component is outside `/shell/edit/`), create a skeleton instance from the store:
+
+```typescript
+async mounted() {
+  this.value = await this.$store.dispatch('cluster/create', {
+    type:     'my.resource.type',
+    metadata: {
+      namespace: this.$store.getters['defaultNamespace'],
+      name:      ''
+    }
+  });
+}
+```
+
+## Auto-focus
+
+Give keyboard focus to the first field in a form automatically with the `v-focus` directive. This saves the user a click and sets a clear starting point:
+
+```html
+<LabeledInput
+  v-focus
+  v-model="value.metadata.name"
+  label="Name"
+/>
+```
+
+## Custom deletion warnings
+
+Add a localized warning message for resource deletion by implementing `warnDeletionMessage` on the model:
+
+```typescript
+get warnDeletionMessage() {
+  return this.t('myResource.deleteWarning');
+}
+```
+
+The message is shown in the deletion confirmation dialog automatically.

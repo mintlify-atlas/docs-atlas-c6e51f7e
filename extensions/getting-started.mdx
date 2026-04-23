@@ -1,0 +1,221 @@
+---
+title: "Getting Started: Build Your First Rancher Extension"
+description: "Set up a development environment, scaffold your first extension, run it against Rancher, build it, and load it dynamically — all in one guide."
+---
+
+This guide walks you through creating a development environment, scaffolding your first extension, running it with hot-reload, building it as a distributable package, and loading it into a running Rancher instance.
+
+<Note>
+  Extensions development is supported on **Mac and Linux** only. Windows is not currently supported.
+</Note>
+
+## Prerequisites
+
+Before you start, make sure you have the following:
+
+- **Node.js v20** (tested with `v20.17.0`)
+- **yarn** installed globally: `npm install -g yarn`
+- A running Rancher instance — see the [Rancher installation docs](https://ranchermanager.docs.rancher.com/getting-started/installation-and-upgrade)
+
+## Two key concepts
+
+- A **development app** is the environment that hosts your extensions during development. It runs a full copy of the Rancher UI sourced from npm.
+- An **extension** (or **package**) is the actual extension code, located in the `/pkg/<name>/` directory inside the development app.
+
+One development app can contain multiple extension packages.
+
+## Setting up and running your extension
+
+<Steps>
+  <Step title="Scaffold the development app and first extension">
+    Run the following command to create a development app named `my-app` with an extension package of the same name:
+
+    ```sh
+    npm init @rancher/extension@latest my-app
+    cd my-app && yarn install
+    ```
+
+    This generates the full development app folder structure and populates `/pkg/my-app/` with the minimum files your extension needs.
+
+    <Tip>
+      To target Rancher v2.10 or later, use the `latest` tag as shown above. The tag you use to create the app must match the tag used for any subsequent `npm init` calls within the same app.
+    </Tip>
+  </Step>
+
+  <Step title="Start the development server">
+    Point the dev server at your running Rancher backend:
+
+    ```sh
+    API=<Rancher Backend URL> yarn dev
+    ```
+
+    Open [https://127.0.0.1:8005](https://127.0.0.1:8005) in your browser. You will see the full Rancher Dashboard UI with your extension automatically loaded and hot-reload enabled.
+
+    <Note>
+      You must be an admin user to interact with extensions in the Rancher UI.
+    </Note>
+  </Step>
+
+  <Step title="Define the extension entry point">
+    Replace the contents of `./pkg/my-app/index.ts` with the following:
+
+    ```ts
+    import { importTypes } from '@rancher/auto-import';
+    import { IPlugin } from '@shell/core/types';
+    import extensionRouting from './routing/extension-routing';
+
+    // Init the package
+    export default function (plugin: IPlugin) {
+      // Auto-import model, detail, edit from the folders
+      importTypes(plugin);
+
+      // Provide extension metadata from package.json
+      plugin.metadata = require('./package.json');
+
+      // Load a product
+      plugin.addProduct(require('./product'));
+
+      // Add Vue Routes
+      plugin.addRoutes(extensionRouting);
+    }
+    ```
+  </Step>
+
+  <Step title="Define the product">
+    Create `./pkg/my-app/product.ts`:
+
+    ```ts
+    import { IPlugin } from '@shell/core/types';
+
+    export function init($extension: IPlugin, store: any) {
+      const YOUR_PRODUCT_NAME = 'myProductName';
+      const BLANK_CLUSTER = '_';
+
+      const { product } = $extension.DSL(store, YOUR_PRODUCT_NAME);
+
+      product({
+        icon: 'gear',
+        inStore: 'management',
+        weight: 100,
+        to: {
+          name: `${YOUR_PRODUCT_NAME}-c-cluster`,
+          path: `/${YOUR_PRODUCT_NAME}/c/:cluster/dashboard`,
+          params: {
+            product: YOUR_PRODUCT_NAME,
+            cluster: BLANK_CLUSTER,
+            pkg: YOUR_PRODUCT_NAME,
+          },
+        },
+      });
+    }
+    ```
+  </Step>
+
+  <Step title="Add routing">
+    Create `./pkg/my-app/routing/extension-routing.js`:
+
+    ```js
+    // Don't forget to create a Vue page called index.vue in the /pages folder!
+    import Dashboard from '../pages/index.vue';
+
+    const BLANK_CLUSTER = '_';
+    const YOUR_PRODUCT_NAME = 'myProductName';
+
+    const routes = [
+      {
+        name: `${YOUR_PRODUCT_NAME}-c-cluster`,
+        path: `/${YOUR_PRODUCT_NAME}/c/:cluster`,
+        component: Dashboard,
+        meta: {
+          product: YOUR_PRODUCT_NAME,
+          cluster: BLANK_CLUSTER,
+          pkg: YOUR_PRODUCT_NAME,
+        },
+      },
+    ];
+
+    export default routes;
+    ```
+
+    This creates a new top-level navigation entry in Rancher that routes to a `pages/index.vue` component.
+  </Step>
+
+  <Step title="Build the extension package">
+    When you are ready to test the extension as a standalone distributable, run:
+
+    ```sh
+    yarn build-pkg my-app
+    ```
+
+    The built extension is placed in the `dist-pkg/` folder as a Vue library bundle.
+  </Step>
+
+  <Step title="Load the extension dynamically (developer load)">
+    First, enable developer features in Rancher: go to your user avatar (top-right) → **Preferences** → **Advanced Features** → check **Enable Extension developer features**.
+
+    Next, serve the built package locally:
+
+    ```sh
+    yarn serve-pkgs
+    ```
+
+    This starts a local server on port 4500. You will see output like:
+
+    ```console
+    Serving catalog on http://127.0.0.1:4500
+
+    Serving packages:
+
+      my-app-0.1.0 available at: http://127.0.0.1:4500/my-app-0.1.0/my-app-0.1.0.umd.min.js
+    ```
+
+    In the Rancher UI, open the hamburger menu → **Extensions** → three-dot menu → **Developer load**. In the **Extension URL** field, enter:
+
+    ```
+    https://127.0.0.1:8005/pkg/my-app-0.1.0/my-app-0.1.0.umd.min.js
+    ```
+
+    Click **Load**. The extension is injected at runtime. To persist it across page reloads, check **Persist extension by creating custom resource** in the dialog.
+  </Step>
+</Steps>
+
+## Adding more extensions to the same app
+
+To add another extension package inside an existing development app, run the scaffold command from the app's root directory:
+
+```sh
+npm init @rancher/extension@latest another-extension
+```
+
+Only a new package is created under `/pkg/another-extension/`. The development app itself is not regenerated.
+
+## Scaffold options
+
+| Option | Description |
+|---|---|
+| `--update \| -u` | Update all dependencies to match the declared `@rancher/shell` version |
+| `--app-name \| -a <name>` | Use a different name for the development app than the extension package |
+| `--skeleton-only \| -s` | Create only the development app without any extension package |
+| `-l` | Add a `.gitlab-ci.yml` pipeline file for GitLab CI integration |
+| `-w` | Skip adding GitHub Actions workflow files (added by default) |
+| `-t` | Skip adding template folders into the extension package (added by default) |
+
+## Excluding a package from the dev server
+
+When testing dynamic loading, you may want to prevent your extension from being auto-loaded during `yarn dev`. Edit `vue.config.js` in the app root:
+
+```js
+const config = require('@rancher/shell/vue.config');
+
+module.exports = config(__dirname, {
+  excludes: ['my-app'],
+});
+```
+
+Restart the dev server and the extension will no longer appear automatically — you can then load it manually using the developer load dialog.
+
+## Releasing as a Helm chart
+
+For production distribution, extensions are packaged as Helm charts and published to a Helm repository or container registry. The scaffolded app includes GitHub Actions workflows that automate this process.
+
+See the [Publishing guide](/extensions/publishing) for the full release workflow, including GitLab support via Extension Catalog Images.

@@ -1,0 +1,336 @@
+---
+title: "Products, Side Navigation, and the Type-Map Store in Rancher"
+description: "How Rancher products are defined using the DSL, how the type-map store drives the sidebar, and how extensions register their own products and navigation items."
+---
+
+In the Rancher Dashboard a **product** is the top-level entry point that appears in the hamburger menu (top-left navigation). Each product owns a set of resource types, controls what appears in the left sidebar, and determines which Vuex store is used to fetch data. Examples include Cluster Explorer, Cluster Management, Apps & Marketplace, and Users & Authentication.
+
+## What is a product?
+
+Every product is defined by calling `product()` from the DSL helper and then configuring its resource types. The definition controls:
+
+- Which Vuex store provides data (`inStore`)
+- Whether the cluster switcher, namespace filter, or workspace switcher appear in the header
+- Conditional visibility (`ifHaveType`, `ifHaveGroup`, `ifFeature`)
+- The icon and weight in the hamburger menu
+
+Products are loaded from two places:
+
+1. **Shell products** — `shell/config/product/*.js` (one file per product)
+2. **Extension products** — `<extension-root>/config/*.js` (loaded dynamically at runtime)
+
+---
+
+## The DSL helper
+
+`DSL(store, productName)` (`shell/store/type-map.js:224`) returns a set of functions that commit mutations to the `type-map` Vuex module. All product configuration goes through this API:
+
+```javascript
+// shell/store/type-map.js
+export function DSL(store, product, module = 'type-map') {
+  return {
+    product(inOpt) { /* commits type-map/product */ },
+    basicType(types, group) { /* commits type-map/basicType */ },
+    virtualType(obj) { /* commits type-map/virtualType */ },
+    spoofedType(obj) { /* commits type-map/spoofedType */ },
+    configureType(match, options) { /* commits type-map/configureType */ },
+    headers(type, headers) { /* commits type-map/headers */ },
+    mapGroup(match, replace, weight, continueOnMatch) { /* commits type-map/mapGroup */ },
+    weightGroup(input, weight, forBasic) { /* commits type-map/weightGroup */ },
+    weightType(input, weight, forBasic) { /* commits type-map/weightType */ },
+    ignoreType(regexOrString) { /* commits type-map/ignoreType */ },
+    ignoreGroup(regexOrString, cb) { /* commits type-map/ignoreGroup */ },
+    // ... more helpers
+  };
+}
+```
+
+Each product config file imports `DSL` and calls `init(store)`:
+
+```javascript
+// shell/config/product/explorer.js
+import { DSL } from '@shell/store/type-map';
+
+export const NAME = 'explorer';
+
+export function init(store) {
+  const {
+    product, basicType, ignoreType, mapGroup,
+    weightGroup, weightType, headers, virtualType,
+    configureType, setGroupDefaultType,
+  } = DSL(store, NAME);
+
+  product({
+    removable:           false,
+    weight:              3,
+    showNamespaceFilter: true,
+    icon:                'compass',
+    extendable:          true,
+    typeStoreMap: {
+      [MANAGEMENT.PROJECT]: 'management',
+      // ...
+    }
+  });
+
+  basicType(['cluster-dashboard', 'projects-namespaces', NODE]);
+  // ...
+}
+```
+
+---
+
+## DSL function reference
+
+### `product(options)`
+
+Registers the product in the `type-map` store. Key options:
+
+| Option | Type | Default | Description |
+|---|---|---|---|
+| `removable` | boolean | `true` | Whether the product can be uninstalled/hidden. Built-in products set this to `false`. |
+| `weight` | number | `1` | Sort order in the hamburger menu. Higher = further up. Global products use 3, always-on use 2, optional use 1. |
+| `inStore` | string | `'cluster'` | Vuex store namespace used for resource data. |
+| `showClusterSwitcher` | boolean | `true` | Show the cluster switcher in the top header. |
+| `showNamespaceFilter` | boolean | `false` | Show the namespace/project filter in the top header. |
+| `showWorkspaceSwitcher` | boolean | `false` | Show the Fleet workspace switcher (mutually exclusive with namespace filter). |
+| `ifHaveType` | string \| RegExp | — | Only show the product if this resource type exists in `inStore`. |
+| `ifHaveGroup` | string \| RegExp | — | Only show the product if this API group exists. |
+| `ifFeature` | string | — | Only show the product if this server-side feature flag is enabled. |
+| `ifNotHaveType` | string \| RegExp | — | Hide the product if this type exists. |
+| `category` | string | — | Groups the product in the hamburger menu (e.g. `'configuration'`). |
+| `icon` | string | — | Icon name (Rancher icon font class). |
+| `typeStoreMap` | object | — | Map of `{ [typeName]: storeName }` for types that live in a different store than `inStore`. |
+| `rootProduct` | string | — | Parent product name; used to optimize navigation when staying within a product family. |
+| `extendable` | boolean | — | Whether UI extensions can add items to this product's sidebar. |
+
+### `basicType(types, group?)`
+
+Marks one or more resource types as always visible in the sidebar, even when the resource count is zero. Types not declared as basic only appear under **More Resources** when at least one instance exists.
+
+```javascript
+// Cluster Explorer: top-level items always shown
+basicType(['cluster-dashboard', 'projects-namespaces', NODE]);
+
+// Items grouped under "Workloads"
+basicType([
+  WORKLOAD,
+  WORKLOAD_TYPES.DEPLOYMENT,
+  WORKLOAD_TYPES.DAEMON_SET,
+  WORKLOAD_TYPES.STATEFUL_SET,
+], 'workload');
+```
+
+### `virtualType(obj)`
+
+Adds a navigation item that points to a named route rather than a real Kubernetes resource. Virtual types appear in the sidebar like regular types but do not produce list or detail views automatically.
+
+```javascript
+// Users & Authentication — Auth Providers page
+virtualType({
+  labelKey:   'auth.config.label',
+  icon:       'lock',
+  namespaced: false,
+  name:       'config',
+  weight:     -1,
+  route:      { name: 'c-cluster-auth-config' },
+  ifHaveType: MANAGEMENT.AUTH_CONFIG,
+  ifHaveVerb: 'PUT'
+});
+```
+
+### `spoofedType(obj)`
+
+Like `virtualType` but also defines a fake schema and a `getInstances()` function. Spoofed types can use the generic list, detail, and edit pages because they mimic the shape of real resource types.
+
+### `mapGroup(match, replace, weight?, continueOnMatch?)`
+
+Renames a Kubernetes API group to a more human-readable label in the sidebar:
+
+```javascript
+// shell/config/product/explorer.js
+mapGroup(/^(core)?$/, 'core');
+mapGroup('apps',              'apps');
+mapGroup('networking.k8s.io', 'Networking');
+mapGroup('batch',             'Batch');
+```
+
+### `weightGroup(group, weight, forBasic?)`
+
+Controls the vertical order of groups in the sidebar. Higher weight = higher position:
+
+```javascript
+weightGroup('cluster',          99, true);
+weightGroup('workload',         98, true);
+weightGroup('serviceDiscovery', 96, true);
+weightGroup('storage',          95, true);
+weightGroup('policy',           94, true);
+```
+
+### `configureType(type, options)`
+
+Toggles display options for a specific resource type. Common options:
+
+| Option | Default | Description |
+|---|---|---|
+| `isCreatable` | `true` | Disable the create button even if the schema allows it. |
+| `isEditable` | `true` | Disable edit even if the schema allows it. |
+| `isRemovable` | `true` | Disable delete. |
+| `showState` | `true` | Show/hide the state column. |
+| `showAge` | `true` | Show/hide the age column. |
+| `canYaml` | `true` | Show/hide the "Edit YAML" action. |
+| `customRoute` | `undefined` | Override the detail route for this type. |
+| `localOnly` | `false` | Hide from nav/search on downstream clusters. |
+
+### `headers(type, columns)`
+
+Defines the columns shown in the resource list view. If the default columns are insufficient, define them here instead of creating a full custom list component:
+
+```javascript
+headers(NODE, [
+  STATE,
+  NAME_COL,
+  ROLES,
+  VERSION,
+  INTERNAL_EXTERNAL_IP,
+  CPU,
+  RAM,
+  AGE,
+]);
+```
+
+---
+
+## The type-map store
+
+The `type-map` Vuex module (`shell/store/type-map.js`) is the single source of truth for navigation state. Its state shape:
+
+```javascript
+// shell/store/type-map.js — state()
+{
+  products:                [],   // registered product definitions
+  virtualTypes:            {},   // virtual type definitions keyed by product
+  spoofedTypes:            {},   // spoofed type definitions keyed by product
+  basicTypes:              {},   // { [product]: { [group]: [type,...] } }
+  groupWeights:            {},
+  typeWeights:             {},
+  typeMappings:            [],
+  groupMappings:           [],
+  typeOptions:             [],   // configureType settings
+  headers:                 {},   // column definitions by type
+  schemaGeneration:        1,    // incremented to invalidate caches
+}
+```
+
+### Building the sidebar: `getTree`
+
+The `getTree` getter in `type-map.js` constructs the data tree consumed by the sidebar nav component. It can run in four modes:
+
+| Mode | What it returns |
+|---|---|
+| `basic` | Types declared with `basicType()` — always shown, even with 0 resources |
+| `used` | Types with at least one resource in the current namespace filter |
+| `all` | All known types, regardless of count |
+| `favorite` | Types the user has starred |
+
+### `activeProducts` getter
+
+Returns the list of products visible to the current user, filtered by `ifHaveType`, `ifHaveGroup`, `ifFeature`, and other conditions. Used by the hamburger menu and the root store's `currentProduct` getter:
+
+```javascript
+// shell/store/index.js
+currentProduct(state, getters) {
+  const active = getters['type-map/activeProducts'];
+  let out = findBy(active, 'name', state.productId);
+
+  if (!out) {
+    out = findBy(active, 'name', EXPLORER); // fall back to Explorer
+  }
+
+  return out;
+},
+```
+
+---
+
+## Built-in products
+
+| Product name | File | Key characteristic |
+|---|---|---|
+| `explorer` | `config/product/explorer.js` | Cluster Explorer; `inStore: 'cluster'`, weight 3 |
+| `manager` | `config/product/manager.js` | Cluster Management; `inStore: 'management'`, no cluster switcher |
+| `apps` | `config/product/apps.js` | Apps & Marketplace; Helm chart install flows |
+| `auth` | `config/product/auth.js` | Users & Authentication; `inStore: 'management'`, no cluster switcher |
+| `fleet` | `config/product/fleet.js` | Continuous Delivery; workspace switcher instead of namespace filter |
+| `settings` | `config/product/settings.js` | Global Settings |
+| `monitoring` | `config/product/monitoring.js` | Optional; visible only after chart install |
+| `logging` | `config/product/logging.js` | Optional; visible only after chart install |
+
+---
+
+## How extensions register products
+
+Extensions call the same `DSL()` API through the extension plugin system. The extension's `init(plugin, store)` function receives the store, and the plugin framework calls `$extension.loadProducts()` during the `applyProducts` guard:
+
+```javascript
+// shell/store/type-map.js — applyProducts
+export async function applyProducts(store, $extension) {
+  if (called) return;
+  called = true;
+
+  for (const product of listProducts()) {
+    const impl = await loadProduct(product);
+    if (impl?.init) {
+      impl.init(store);
+    }
+  }
+
+  // Load products from all installed extensions
+  $extension.loadProducts();
+}
+```
+
+Inside an extension's product config file (placed at `<extension-root>/config/<product-name>.js`):
+
+```javascript
+// my-extension/config/my-product.js
+import { DSL } from '@shell/store/type-map';
+
+export const NAME = 'my-product';
+
+export function init(store) {
+  const { product, basicType, virtualType } = DSL(store, NAME);
+
+  product({
+    icon:    'globe',
+    inStore: 'cluster',
+    weight:  2,
+  });
+
+  basicType(['my-resource.io.mytype']);
+
+  virtualType({
+    name:  'overview',
+    label: 'Overview',
+    route: { name: 'c-cluster-my-product' },
+  });
+}
+```
+
+<Tip>
+Extension product config files go directly in `<extension-root>/config/`, not nested under `config/product/` as they are in `shell/`. The framework looks for all `*.js` files in the `config/` directory of each registered extension.
+</Tip>
+
+---
+
+## Resource counting and the "More Resources" section
+
+Steve keeps a live count of every resource type at `v1/counts`. The type-map uses these counts to decide which resource types appear in the **More Resources** section versus always being shown:
+
+- **Basic types** (`basicType()`) — always in the primary nav, count irrelevant
+- **Non-basic types** — only shown if the count for the current namespace filter is greater than zero
+
+The counts endpoint breaks down resources by namespace and state, which allows the sidebar to show the number of resources next to each type label.
+
+<Note>
+Users can see all resource types (regardless of count) by clicking the magnifying glass icon in the top navigation bar, which runs a search across all schemas.
+</Note>

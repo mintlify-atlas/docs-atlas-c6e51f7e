@@ -1,0 +1,154 @@
+---
+title: "Rancher Dashboard Directory and File Structure Reference"
+description: "A complete map of every top-level directory in the Rancher Dashboard monorepo and the shell package, explaining the purpose and conventions of each folder."
+---
+
+The Rancher Dashboard is organized as a monorepo where each top-level directory has a distinct responsibility. Understanding the layout is the first step to navigating the codebase, contributing new features, or building an extension.
+
+## Top-level directories
+
+<AccordionGroup>
+  <Accordion title="shell/">
+    The core application — components, pages, store modules, plugins, utilities, and configuration live here. Nearly everything that ships with the base Rancher UI originates from `shell/`.
+  </Accordion>
+  <Accordion title="pkg/">
+    Internal Rancher UI extensions. Each subdirectory is a self-contained extension package that follows the same conventions as third-party extensions but is bundled directly with the dashboard.
+  </Accordion>
+  <Accordion title="cypress/">
+    End-to-end test specifications written with the Cypress framework. Tests are organized by feature area under `cypress/e2e/tests/`.
+  </Accordion>
+  <Accordion title="storybook/">
+    Component documentation source. Run Storybook to browse and interact with individual UI components in isolation.
+  </Accordion>
+  <Accordion title="docs/">
+    Internal documentation source (the files you are reading now).
+  </Accordion>
+  <Accordion title="docusaurus/">
+    Public-facing documentation site source, built with Docusaurus. The `docusaurus/docs/` tree mirrors this internal docs structure for content that is safe to publish externally.
+  </Accordion>
+  <Accordion title="creators/">
+    Scaffolding tools for bootstrapping new extensions. Running the creator scripts generates a ready-to-use extension skeleton.
+  </Accordion>
+  <Accordion title="scripts/">
+    Bash scripts used in the build pipeline, test automation, and GitHub Actions workflows.
+  </Accordion>
+</AccordionGroup>
+
+---
+
+## Inside `shell/`
+
+`shell/` is itself structured as a mostly flat collection of directories, each following Nuxt (and now Vue Router / Vite) conventions. Extensions mirror this layout at their own root level.
+
+### Core framework directories
+
+| Directory | Purpose |
+|---|---|
+| `assets/` | Uncompiled assets, primarily `.scss` style sheets. Not automatically imported by extensions. |
+| `components/` | Shared Vue components used across the application. |
+| `composables/` | Vue Composition API composables (`use*` functions). |
+| `config/` | Application-wide configuration: router definition, product definitions (`config/product/`), table headers, type constants, and more. |
+| `core/` | Low-level framework code including the plugin loader. |
+| `initialize/` | App entry point and bootstrapping logic — installs Vue plugins, directives, and store modules. |
+| `mixins/` | Legacy Vue Options API mixins. New code should prefer composables. |
+| `models/` | Kubernetes resource model classes. Files are named after the resource type they extend. |
+| `pages/` | Route-level Vue components. The file path maps to the URL, e.g. `pages/c/_cluster/_product/_resource/index.vue`. |
+| `plugins/` | Vue plugins and lower-level integrations (Axios, i18n, Steve store factory, websocket worker). |
+| `store/` | Vuex store modules. `store/index.js` is the root store; individual modules like `type-map.js`, `prefs.js`, and `growl.js` live alongside it. |
+| `types/` | TypeScript type declarations and interfaces. |
+| `utils/` | Pure utility functions (array, string, URL, error helpers, etc.). |
+
+### CRUD view directories
+
+These directories contain custom view components for specific Kubernetes resource types. Each file inside must be named after the target resource (e.g., `deployment.vue` for `apps.deployment`).
+
+| Directory | Purpose |
+|---|---|
+| `list/` | Custom list views, replacing the generic `ResourceList` component for a given resource. |
+| `detail/` | Custom detail views, replacing the generic `ResourceDetail` component. |
+| `edit/` | Custom edit/create forms, replacing the generic `ResourceEdit` component. |
+
+### Specialization directories
+
+| Directory | Purpose |
+|---|---|
+| `chart/` | Custom UI components for a Helm chart install flow. Looked up via the `catalog.cattle.io/ui-component` or `catalog.cattle.io/release-name` annotation. |
+| `cloud-credential/` | Provider-specific UI for creating cloud credentials used in cluster provisioning. |
+| `machine-config/` | Provider-specific UI for the RKE2/K3s provisioning page. |
+| `dialog/` | Components rendered inside `PromptModal`. Opened by dispatching the `promptModal` action. |
+| `promptRemove/` | Components that customize the resource-deletion confirmation dialog for a specific type. They add context (e.g., "X users are bound to this role") but do not control the actual delete action. |
+
+### Localization
+
+| Directory | Purpose |
+|---|---|
+| `assets/translations/` | Base translation files (JSON). Extension translation files are merged in at runtime; duplicate keys overwrite the shell value across the whole app, so scope your keys carefully. |
+
+<Note>
+Directories marked with `*` in the original source docs (such as `assets/`) are **not** automatically imported when building extensions. Directories marked `**` (such as `list/`, `detail/`, `edit/`, `models/`) require the file to be named after the relevant Kubernetes resource or cloud provider to be picked up automatically.
+</Note>
+
+---
+
+## Extension vs. shell layout
+
+In the `shell/` package, product configuration files live under `shell/config/product/`. When you author an extension, the same files go directly under the extension root's `config/` directory (not nested under `config/product/`).
+
+```text
+# Shell (core dashboard)
+shell/
+  config/
+    product/
+      explorer.js   ← product definition
+
+# Extension
+my-extension/
+  config/
+    my-product.js   ← product definition (top-level config/, not nested)
+```
+
+Similarly, `formatters/` in an extension is a top-level directory (equivalent to `shell/components/formatter/`).
+
+---
+
+## Models: extending resource classes
+
+```javascript
+// shell/models/apps.deployment.js
+import SteveModel from '@shell/plugins/steve/steve-class';
+
+export default class Deployment extends SteveModel {
+  get availableActions() {
+    return [
+      ...this._availableActions,
+      {
+        action:  'myCustomAction',
+        label:   'Do Something',
+        icon:    'icon-play',
+      }
+    ];
+  }
+}
+```
+
+Files in an extension's `models/` directory overwrite the corresponding files from `shell/models/` across the entire application. To scope a model override to a specific Vuex store namespace, nest the file under a subdirectory with the same name as the store's `namespace` property.
+
+---
+
+## Dialogs via `promptModal`
+
+Components placed in the `dialog/` directory are invoked by dispatching the `promptModal` action from anywhere in the application:
+
+```javascript
+this.$store.dispatch('promptModal', {
+  component:      'MyDialog',       // file name inside dialog/
+  resources:      [this.resource],  // optional resource(s) to pass
+  componentProps: { foo: 'bar' },   // optional extra props
+  modalWidth:     '800px',          // default: 600px
+  modalSticky:    false,            // default: false
+});
+```
+
+<Tip>
+Use `promptRemove` components to provide context about the consequences of deleting a resource (for example, "12 users are bound to this role"). The actual delete call is still made by the standard removal flow.
+</Tip>

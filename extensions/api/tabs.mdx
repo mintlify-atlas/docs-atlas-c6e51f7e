@@ -1,0 +1,239 @@
+---
+title: "addTab: Inject Custom Tabs into Rancher Resource Pages"
+description: "Inject custom tabs into resource detail, edit, create, and configuration pages in Rancher Dashboard using the addTab method and TabLocation constants."
+---
+
+Tabs present custom Vue components inside the existing tabbed areas of Rancher Dashboard resource pages. You add them with `plugin.addTab`, targeting a specific `TabLocation` constant.
+
+## addTab
+
+Available from Rancher v2.7.2.
+
+```typescript
+plugin.addTab(where: string, when: LocationConfig, options: object);
+```
+
+<ParamField path="body.where" type="string" required>
+  Location constant. See [TabLocation values](#tablocation-values) below.
+</ParamField>
+
+<ParamField path="body.when" type="LocationConfig" required>
+  Conditions controlling when the tab appears. Filter by `resource`, `product`, `cluster`, `queryParam`, and other `LocationConfig` fields. See the [overview](/extensions/api/overview#locationconfig-fields) for all options.
+</ParamField>
+
+<ParamField path="body.options" type="object" required>
+  Tab configuration. All tab locations share the same options shape described below.
+</ParamField>
+
+---
+
+## TabLocation values
+
+| Constant | Since | Description |
+|---|---|---|
+| `TabLocation.RESOURCE_SHOW_CONFIGURATION` | v2.12.6, v2.13.2, v2.14.0 | Tab on the "Show configuration" slide-in panel on a resource detail page |
+| `TabLocation.RESOURCE_CREATE_PAGE` | v2.12.6, v2.13.2, v2.14.0 | Tab on the resource create page |
+| `TabLocation.RESOURCE_EDIT_PAGE` | v2.12.6, v2.13.2, v2.14.0 | Tab on the resource edit page |
+| `TabLocation.RESOURCE_DETAIL_PAGE` | v2.12.6, v2.13.2, v2.14.0 | Tab on the resource detail page |
+| `TabLocation.CLUSTER_CREATE_RKE2` | v2.13.0 | Tab in the Cluster Configuration area during cluster provisioning |
+| `TabLocation.OTHER` | v2.12.6, v2.13.2, v2.14.0 | Any other tabbed area; refine the target with `LocationConfig` parameters |
+| `TabLocation.RESOURCE_DETAIL` | v2.7.2 — **deprecated from v2.14.0** | Use `TabLocation.OTHER` instead |
+
+---
+
+## Options
+
+All `TabLocation` values accept the same options object:
+
+<ParamField path="body.name" type="string" required>
+  Query parameter name appended to the URL when this tab is active, e.g. `'my-tab'`. Must be unique among tabs on the same page.
+</ParamField>
+
+<ParamField path="body.label" type="string">
+  Text displayed on the tab.
+</ParamField>
+
+<ParamField path="body.labelKey" type="string">
+  Translation key for the tab label. Supersedes `label` when both are set.
+</ParamField>
+
+<ParamField path="body.weight" type="number">
+  Controls the tab's position relative to other tabs. Higher numbers place the tab earlier (further left). Negative values push it towards the end.
+</ParamField>
+
+<ParamField path="body.showHeader" type="boolean">
+  Whether the tab header section is displayed inside the tab content area.
+</ParamField>
+
+<ParamField path="body.tooltip" type="string">
+  Tooltip message shown on the tab header.
+</ParamField>
+
+<ParamField path="body.component" type="Function" required>
+  A dynamic import returning the Vue component to render as the tab content. Use `() => import('./MyComponent.vue')`.
+</ParamField>
+
+---
+
+## TabLocation.RESOURCE_SHOW_CONFIGURATION
+
+Adds a tab to the "Show configuration" slide-in panel on a resource detail page.
+
+```typescript
+import { TabLocation } from '@shell/core/types';
+
+plugin.addTab(
+  TabLocation.RESOURCE_SHOW_CONFIGURATION,
+  { resource: ['pod'] },
+  {
+    name:       'some-name',
+    labelKey:   'plugin-examples.tab-label',
+    label:      'some-label',
+    weight:     -5,
+    showHeader: true,
+    tooltip:    'this is a tooltip message',
+    component:  () => import('./MyTabComponent.vue')
+  }
+);
+```
+
+## TabLocation.RESOURCE_CREATE_PAGE
+
+Adds a tab to the resource create form.
+
+```typescript
+import { TabLocation } from '@shell/core/types';
+
+plugin.addTab(
+  TabLocation.RESOURCE_CREATE_PAGE,
+  { resource: ['pod'] },
+  {
+    name:       'some-name',
+    labelKey:   'plugin-examples.tab-label',
+    label:      'some-label',
+    weight:     -5,
+    showHeader: true,
+    tooltip:    'this is a tooltip message',
+    component:  () => import('./MyTabComponent.vue')
+  }
+);
+```
+
+## TabLocation.RESOURCE_EDIT_PAGE
+
+Adds a tab to the resource edit form.
+
+```typescript
+import { TabLocation } from '@shell/core/types';
+
+plugin.addTab(
+  TabLocation.RESOURCE_EDIT_PAGE,
+  { resource: ['pod'] },
+  {
+    name:       'some-name',
+    labelKey:   'plugin-examples.tab-label',
+    label:      'some-label',
+    weight:     -5,
+    showHeader: true,
+    tooltip:    'this is a tooltip message',
+    component:  () => import('./MyTabComponent.vue')
+  }
+);
+```
+
+## TabLocation.RESOURCE_DETAIL_PAGE
+
+Adds a tab to the resource detail page.
+
+```typescript
+import { TabLocation } from '@shell/core/types';
+
+plugin.addTab(
+  TabLocation.RESOURCE_DETAIL_PAGE,
+  { resource: ['pod'] },
+  {
+    name:       'some-name',
+    labelKey:   'plugin-examples.tab-label',
+    label:      'some-label',
+    weight:     -5,
+    showHeader: true,
+    tooltip:    'this is a tooltip message',
+    component:  () => import('./MyTabComponent.vue')
+  }
+);
+```
+
+## TabLocation.CLUSTER_CREATE_RKE2
+
+Adds a tab to the Cluster Configuration area when creating a new cluster. Use `queryParam` in the `LocationConfig` to target a specific cloud provider and RKE type.
+
+<Note>
+  This tab appears in the cluster create interface only. To target a specific provider and RKE type, pass `queryParam` in the `when` argument — for example `queryParam: { type: 'digitalocean', rkeType: 'rke2' }`.
+</Note>
+
+```typescript
+import { TabLocation } from '@shell/core/types';
+
+plugin.addTab(
+  TabLocation.CLUSTER_CREATE_RKE2,
+  {
+    resource:   ['provisioning.cattle.io.cluster'],
+    queryParam: { type: 'digitalocean', rkeType: 'rke2' }
+  },
+  {
+    name:       'some-name',
+    labelKey:   'plugin-examples.tab-label',
+    label:      'some-label',
+    weight:     -5,
+    showHeader: true,
+    tooltip:    'this is a tooltip message',
+    component:  () => import('./MyTabComponent.vue')
+  }
+);
+```
+
+## TabLocation.OTHER
+
+Targets tabbed areas not covered by the named constants above. Use `LocationConfig` parameters such as `path` or `context` to narrow the match.
+
+```typescript
+import { TabLocation } from '@shell/core/types';
+
+plugin.addTab(
+  TabLocation.OTHER,
+  { resource: ['pod'] },
+  {
+    name:       'some-name',
+    labelKey:   'plugin-examples.tab-label',
+    label:      'some-label',
+    weight:     -5,
+    showHeader: true,
+    tooltip:    'this is a tooltip message',
+    component:  () => import('./MyTabComponent.vue')
+  }
+);
+```
+
+## TabLocation.RESOURCE_DETAIL (deprecated)
+
+<Warning>
+  `TabLocation.RESOURCE_DETAIL` is deprecated from Rancher v2.14.0. Use `TabLocation.OTHER` for equivalent behavior going forward.
+</Warning>
+
+```typescript
+import { TabLocation } from '@shell/core/types';
+
+plugin.addTab(
+  TabLocation.RESOURCE_DETAIL,
+  { resource: ['pod'] },
+  {
+    name:       'some-name',
+    labelKey:   'plugin-examples.tab-label',
+    label:      'some-label',
+    weight:     -5,
+    showHeader: true,
+    tooltip:    'this is a tooltip message',
+    component:  () => import('./MyTabComponent.vue')
+  }
+);
+```

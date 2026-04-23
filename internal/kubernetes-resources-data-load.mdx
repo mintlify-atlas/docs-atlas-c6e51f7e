@@ -1,0 +1,254 @@
+---
+title: "Loading, Caching, and Live-Updating Kubernetes Resources"
+description: "How to use findAll, find, and findMatching store actions, resource caching in Vuex, live WebSocket updates, and list view performance optimizations."
+---
+
+Rancher Dashboard loads Kubernetes resources through a set of async Vuex actions that handle fetching, caching, and live updates in a unified way. Understanding when to use each action — and how resources stay synchronized — is key to building performant pages.
+
+## Store actions for fetching resources
+
+All fetch actions are defined in `plugins/dashboard-store/actions.js` and dispatched against a named store: `cluster`, `management`, or `rancher`.
+
+<Tabs>
+  <Tab title="findAll">
+    Fetches every resource of a given type and registers a WebSocket watch so the list updates automatically.
+
+    ```typescript
+    // Fetch all Pods and keep the list live
+    const pods = await this.$store.dispatch('cluster/findAll', {
+      type: POD
+    });
+    ```
+
+    If the type was already fetched in this session, the cached list is returned immediately — no HTTP request is made. Pass `force: true` to bypass the cache:
+
+    ```typescript
+    await this.$store.dispatch('cluster/findAll', { type: POD, opt: { force: true } });
+    ```
+  </Tab>
+  <Tab title="find">
+    Fetches a single resource by ID and watches it for changes.
+
+    ```typescript
+    import { WORKLOAD_TYPES } from '@shell/config/types';
+
+    const job = await this.$store.dispatch('cluster/find', {
+      type: WORKLOAD_TYPES.JOB,
+      id:   'my-namespace/my-job'
+    });
+    ```
+
+    Returns the cached instance if the type has already been loaded via `findAll`.
+  </Tab>
+  <Tab title="findMatching">
+    Fetches resources whose `metadata.labels` match a given selector map.
+
+    ```typescript
+    const pods = await this.$store.dispatch('cluster/findMatching', {
+      type:     POD,
+      selector: { 'app': 'my-app', 'tier': 'frontend' }
+    });
+    ```
+
+    <Note>
+    `findMatching` uses `matchLabels` only. Match expressions are not supported when loading multiple resources from the Rancher API at once.
+    </Note>
+  </Tab>
+</Tabs>
+
+### Choosing the right action
+
+| Scenario | Action |
+|---|---|
+| You need the full list and want live updates | `findAll` |
+| You know the exact resource ID | `find` |
+| You need resources matching a label selector | `findMatching` |
+| You need synchronous access to already-loaded data | `all(type)` or `byId(type, id)` getter |
+
+<Warning>
+Synchronous getters (`all`, `byId`, `matching`) return only data that was previously fetched. For resources, prefer async actions unless you are certain the data is already in the store.
+</Warning>
+
+## Resource caching in Vuex
+
+Once a `find`-style action completes, the result is stored in the Vuex state and returned from synchronous getters:
+
+```typescript
+// Synchronous equivalents — only safe after an async fetch has completed
+this.$store.getters['cluster/all'](POD);
+this.$store.getters['cluster/byId'](POD, 'namespace/name');
+this.$store.getters['cluster/matching'](POD, { app: 'my-app' });
+```
+
+The cache is keyed by resource type. Dispatching `findAll` for `POD` a second time returns the in-memory list without making a network request, and subsequent `findMatching` calls for a subset of Pods also skip the network because the full set is already watched.
+
+## Live updates via WebSocket
+
+For each store, the dashboard maintains a WebSocket connection to the Rancher server:
+
+- `rancher` — global cluster management (Steve)
+- `management` — Norman global resources
+- `cluster` — Steve for the currently selected cluster
+
+When you call `findAll` or `find`, the relevant resource type is registered for automatic updates. The server pushes `resource.create`, `resource.change`, and `resource.remove` events over the WebSocket.
+
+```
+UI ──findAll(POD)──► Steve API
+         ◄── initial list ──
+         ◄── ws: resource.change (pod updated) ──
+         ◄── ws: resource.create (new pod) ──
+```
+
+To prevent excessive re-renders, incoming WebSocket messages are buffered and flushed to the Vuex store once per second as a batch.
+
+### Ping and reconnection
+
+Steve pings the UI every **five seconds** (Norman every **thirty seconds**). Steve's ping includes the server version; if the version has changed since the page loaded, the UI triggers a page reload to pick up the new build.
+
+### Duplicate watch detection
+
+The subscribe layer uses `equivalentWatch` to avoid registering redundant watches. If you call `findAll(POD)` and then `findMatching(POD, selector)`, no second watch is created — all Pods are already being received.
+
+## Performance optimizations for list views
+
+### The `resource-fetch` mixin — incremental loading and manual refresh
+
+List views (`/shell/list/` or the default `ResourceList`) use the `resource-fetch` mixin to enable two performance features configurable in **Global Settings → Performance**:
+
+- **Incremental loading** — streams resources into the table as they arrive, showing a progress indicator.
+- **Manual refresh** — disables automatic WebSocket updates for large resource sets; the user triggers a refresh explicitly.
+
+The mixin exposes `$fetchType(resourceType)` which wraps `findAll` with the appropriate flags:
+
+```javascript
+// In a custom list component's async fetch
+async fetch() {
+  await this.$fetchType(POD);
+}
+```
+
+Two computed properties from the mixin integrate directly with `ResourceTable`:
+
+- `this.loading` — the loading state boolean
+- `this.rows` — the list of loaded resources
+
+For custom lists that span **multiple resource types** (such as workloads), implement `$loadingResources` to tell the incremental loader what to count:
+
+```javascript
+$loadingResources() {
+  return {
+    loadIndeterminate: false,
+    loadResources:     [WORKLOAD_TYPES.DEPLOYMENT, WORKLOAD_TYPES.STATEFUL_SET, WORKLOAD_TYPES.DAEMON_SET]
+  };
+}
+```
+
+### The `resource-manager` mixin — secondary data load
+
+Secondary data is data that populates form inputs (selects, autocompletes) but does not need to be watched or stored in Vuex. The `resource-manager` mixin fetches this data directly from the API, namespaced where relevant, and applies it to component data properties.
+
+<Steps>
+  <Step title="Import the mixin">
+    ```javascript
+    import ResourceManager from '@shell/mixins/resource-manager';
+
+    export default {
+      mixins: [ResourceManager],
+      // ...
+    }
+    ```
+  </Step>
+  <Step title="Define the configuration object">
+    ```javascript
+    data() {
+      return {
+        namespacedSecrets:          [],
+        imagePullNamespacedSecrets: [],
+        secondaryResourceDataConfig: {
+          namespace: 'fleet-default',
+          data: {
+            'secrets': {
+              applyTo: [
+                { var: 'namespacedSecrets' },
+                {
+                  var:         'imagePullNamespacedSecrets',
+                  classify:    true,
+                  parsingFunc: (data) => data.filter(
+                    (s) => s._type === 'docker' || s._type === 'docker_json'
+                  )
+                }
+              ]
+            }
+          }
+        }
+      };
+    }
+    ```
+
+    The object key (`'secrets'`) must be the resource **type string**. Each `applyTo` entry names the `data` property to populate. Set `classify: true` to have models applied to the fetched objects.
+  </Step>
+  <Step title="Trigger the fetch">
+    ```javascript
+    async fetch() {
+      await this.resourceManagerFetchSecondaryResources(
+        this.secondaryResourceDataConfig
+      );
+    }
+    ```
+
+    Pass `true` as the second argument to fetch only namespaced resources — useful when the user changes the namespace selector on a create screen.
+  </Step>
+  <Step title="Clear stale data when namespace changes">
+    ```javascript
+    onNamespaceChange() {
+      this.resourceManagerClearSecondaryResources(
+        this.secondaryResourceDataConfig,
+        true // onlyNamespaced
+      );
+      this.resourceManagerFetchSecondaryResources(
+        this.secondaryResourceDataConfig,
+        true
+      );
+    }
+    ```
+  </Step>
+</Steps>
+
+<Note>
+By default, data fetched via `resource-manager` does **not** have a model applied. Set `classify: true` on individual `applyTo` entries where you need model methods (e.g., `nameDisplay`, `save`).
+</Note>
+
+## Error handling
+
+When any store action or API call throws, use `exceptionToErrorsArray` to normalize the error into a standard array before displaying it:
+
+```typescript
+import { exceptionToErrorsArray } from '@shell/utils/error';
+
+try {
+  await this.$store.dispatch('cluster/findAll', { type: POD });
+} catch (e) {
+  this.errors = exceptionToErrorsArray(e);
+}
+```
+
+## Label selectors and the selector utility
+
+The `parse` utility in `utils/selector.js` converts between `matchLabels` and `matchExpressions` formats and helps you filter local cached data:
+
+```typescript
+import { matching } from '@shell/utils/selector';
+
+// Get all Pods matching a workload's selector from the already-loaded cache
+const workloadPods = matching(allPods, workload.spec.selector.matchLabels);
+```
+
+## Reference: custom list implementation patterns
+
+| Pattern | Example custom list |
+|---|---|
+| Simple list with its own `async fetch` | `catalog.cattle.io.app` |
+| List without `async fetch` (uses ResourceList defaults) | `catalog.cattle.io.clusterrepo` |
+| List with `async fetch` and `$loadingResources` | `fleet.cattle.io.bundle` |
+| List with its own `Masthead` instance | `fleet.cattle.io.gitrepo` |
+| Multiple resource types in one list | `workload` |

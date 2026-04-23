@@ -1,0 +1,125 @@
+---
+title: "Adding and Registering Custom Vuex Stores in Extensions"
+description: "Register custom Vuex store modules in your Rancher extension using addDashboardStore, including cluster-scoped stores with loadCluster lifecycle integration."
+---
+
+Extensions that need to manage their own state beyond what the built-in dashboard stores provide can register custom Vuex modules using the `addDashboardStore` method on the plugin object. The registered store automatically gains the dashboard's resource-retrieval actions from `shell/plugins/dashboard-store/index`.
+
+## Defining the store
+
+Create a `store/` directory in your extension package and add an `index.ts` that exports a `specifics` object and a `config` object:
+
+```typescript pkg/my-extension/store/index.ts
+import { CoreStoreSpecifics, CoreStoreConfig } from '@shell/core/types';
+import getters from './getters';
+import mutations from './mutations';
+import actions from './actions';
+
+// Define once and import wherever the namespace string is needed
+const YOUR_PRODUCT_NAME = 'my-extension';
+
+const yourExtensionFactory = (): CoreStoreSpecifics => {
+  return {
+    state() {
+      return { someStateVariable: '' };
+    },
+    getters:   { ...getters },
+    mutations: { ...mutations },
+    actions:   { ...actions },
+  };
+};
+
+const config: CoreStoreConfig = { namespace: YOUR_PRODUCT_NAME };
+
+export default {
+  specifics: yourExtensionFactory(),
+  config,
+};
+```
+
+The `getters.ts`, `mutations.ts`, and `actions.ts` files follow standard [Vuex conventions](https://vuex.vuejs.org/).
+
+## Registering the store
+
+In your extension's `index.ts`, call `plugin.addDashboardStore` after registering your product:
+
+```typescript pkg/my-extension/index.ts
+import { importTypes } from '@rancher/auto-import';
+import { IPlugin } from '@shell/core/types';
+import extensionStore from './store';
+
+export default function(plugin: IPlugin) {
+  importTypes(plugin);
+
+  plugin.metadata = require('./package.json');
+  plugin.addProduct(require('./product'));
+
+  // Register the custom Vuex store module
+  plugin.addDashboardStore(
+    extensionStore.config.namespace,
+    extensionStore.specifics,
+    extensionStore.config
+  );
+}
+```
+
+<ParamField path="namespace" type="string" required>
+  The Vuex module namespace. Use your product name for consistency. Components access the store via `this.$store.getters['my-extension/myGetter']`.
+</ParamField>
+
+<ParamField path="specifics" type="CoreStoreSpecifics" required>
+  An object with `state()`, `getters`, `mutations`, and `actions` — standard Vuex module shape.
+</ParamField>
+
+<ParamField path="config" type="CoreStoreConfig" required>
+  Configuration object controlling how the store integrates with the dashboard.
+</ParamField>
+
+## CoreStoreConfig options
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `namespace` | `string` | Vuex module namespace (required) |
+| `baseUrl` | `string` | API base URL for resource actions |
+| `modelBaseClass` | `string` | Default model class for resources fetched by this store |
+| `supportsStream` | `boolean` | Whether the store supports WebSocket streaming |
+| `isClusterStore` | `boolean` | Ties the store lifecycle to cluster load/unload |
+
+## Cluster-scoped stores
+
+Set `isClusterStore: true` to integrate your store with the cluster lifecycle. When an extension using this store is entered, the shell's `loadCluster` action will call your extension store's own `loadCluster` action. When leaving, `unsubscribe` and `reset` are called automatically.
+
+```typescript pkg/my-extension/store/index.ts
+const config: CoreStoreConfig = {
+  namespace:      YOUR_PRODUCT_NAME,
+  isClusterStore: true,
+};
+
+export default {
+  specifics: yourExtensionFactory(),
+  config,
+  init: steveStoreInit,  // optional Steve store initializer
+};
+```
+
+<Note>
+Cluster stores are re-initialized on every cluster switch. Make sure your `state()` factory returns a clean default state and your `reset` mutation restores it.
+</Note>
+
+## Accessing the store in components
+
+Once registered, access the store using the standard Vuex namespace pattern:
+
+```typescript
+// In a Vue component
+computed: {
+  myValue() {
+    return this.$store.getters['my-extension/someGetter'];
+  }
+},
+methods: {
+  async loadData() {
+    await this.$store.dispatch('my-extension/fetchItems');
+  }
+}
+```

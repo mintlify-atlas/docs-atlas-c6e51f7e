@@ -1,0 +1,239 @@
+---
+title: "i18n, Translation Files, and Localization in Rancher"
+description: "How i18n works in Rancher Dashboard: translation file structure, using t() in templates, ICU pluralization, variables, and merging extension translations."
+
+---
+
+Every string shown to users in the Rancher Dashboard must go through the `i18n` store rather than being hardcoded in English. This page explains how the translation system works, where files live, and how to add, reference, and validate translation keys.
+
+## How i18n works
+
+The dashboard uses a Vuex `i18n` store backed by YAML translation files. When a component requests a string by key, the store looks it up in the active locale's YAML file and returns the translated value. If the key does not exist in the selected language, it automatically falls back to `en-us`.
+
+Translation strings support [ICU message format](https://formatjs.io/docs/intl-messageformat), which handles pluralization, number formatting, and variable interpolation in a single key.
+
+<Note>
+The `t` function is available via the Vuex getter. Expose it in an Options API component with:
+
+```js
+computed: {
+  ...mapGetters({ t: 'i18n/t' }),
+},
+```
+</Note>
+
+## Translation file structure
+
+Translation files live in `shell/assets/translations/`. Each supported locale has one YAML file.
+
+```
+shell/assets/translations/
+├── en-us.yaml    # Default / fallback locale
+└── zh-hans.yaml  # Simplified Chinese
+```
+
+Keys are nested using YAML indentation and follow the pattern `<area>.<subarea>.<field>.<property>`.
+
+```yaml en-us.yaml
+generic:
+  add: Add
+  cancel: Cancel
+  loading: Loading&hellip;
+
+account:
+  apiKey:
+    description:
+      label: Description
+      placeholder: Optionally enter a description to help you identify this API Key
+
+secret:
+  typeDescriptions:
+    Opaque:
+      description: An arbitrary user-defined key/value secret.
+```
+
+<Tip>
+Follow the existing structure in `en-us.yaml` to decide where a new key belongs. Form fields use the convention `<prefix>.<fieldName>.label` and `<prefix>.<fieldName>.description`.
+</Tip>
+
+## Using translations in components
+
+<Tabs>
+  <Tab title="In templates">
+    Use the `<t>` component or the `t()` expression:
+
+    ```html
+    <!-- Component form -->
+    <t k="generic.cancel" />
+
+    <!-- Expression form -->
+    <span>{{ t("generic.add") }}</span>
+    ```
+
+    Many components also accept a `value-key` prop that takes a translation key directly instead of a pre-translated string:
+
+    ```html
+    <LabeledInput value-key="account.apiKey.description.label" />
+    ```
+  </Tab>
+  <Tab title="In JavaScript / TypeScript">
+    Call `this.t()` in component logic:
+
+    ```ts
+    const label = this.t('generic.cancel');
+
+    // With ICU variables
+    const msg = this.t('resource.count', { count: 5 });
+    ```
+
+    Check whether a key exists before using it:
+
+    ```ts
+    if (this.$store.getters['i18n/exists']('feature.someKey')) {
+      // key is present in the active locale
+    }
+
+    // With a hard-coded fallback value
+    const label = this.$store.getters['i18n/withFallback'](
+      'feature.someKey',
+      null,
+      'Default text'
+    );
+    ```
+  </Tab>
+</Tabs>
+
+## Adding new translation keys
+
+<Steps>
+  <Step title="Add the key to en-us.yaml">
+    Find the appropriate section in `shell/assets/translations/en-us.yaml` following the existing nesting conventions. Add your key and English value.
+
+    ```yaml
+    myFeature:
+      widget:
+        title:
+          label: Widget Title
+          placeholder: Enter a title for the widget
+    ```
+  </Step>
+  <Step title="Reference the key in your component">
+    Use `t()` in the template or script. Never paste the raw English string directly into a component.
+
+    ```html
+    <LabeledInput
+      :label="t('myFeature.widget.title.label')"
+      :placeholder="t('myFeature.widget.title.placeholder')"
+    />
+    ```
+  </Step>
+  <Step title="Leave non-English files alone">
+    Do not add the English string to `zh-hans.yaml` or other locale files. The system falls back to English automatically when a key is absent. Only touch a non-English file if you are renaming an existing key.
+  </Step>
+  <Step title="Verify with the check-i18n script">
+    Run the checker to confirm your key is detected correctly:
+
+    ```bash
+    scripts/check-i18n
+    ```
+
+    Use `-s` to see unused translation keys, or `-x` to suppress the non-zero exit code during development.
+  </Step>
+</Steps>
+
+## Pluralization and ICU message format
+
+Use ICU syntax to handle pluralization in a single key rather than splitting it across multiple keys.
+
+<CodeGroup>
+
+```yaml Do — single ICU key
+timeRemaining: >-
+  About {n, number} {n, plural, one {minute} other {minutes}} remaining
+```
+
+```yaml Don't — fragmented keys
+timeRemaining:
+  about: About
+  minute: minute
+  minutes: minutes
+  remaining: remaining
+```
+
+</CodeGroup>
+
+Reference the key with a variable:
+
+```ts
+this.t('timeRemaining', { n: 2 })
+// → "About 2 minutes remaining"
+
+this.t('timeRemaining', { n: 1 })
+// → "About 1 minute remaining"
+```
+
+## Variables in translation paths
+
+When building a key path dynamically in JavaScript, wrap variable segments in single quotes if the variable may contain a forward slash. This is required for types like `kubernetes.io/basic-auth` where the slash would otherwise break the key lookup.
+
+```ts
+// type = 'kubernetes.io/basic-auth'
+const description = this.t(`secret.typeDescriptions.'${ type }'.description`);
+```
+
+Without the quotes, the slash in `kubernetes.io/basic-auth` is treated as a path separator and the lookup fails.
+
+## i18n checker script annotations
+
+The `scripts/check-i18n` tool uses regular expressions to find translation key references. In some cases you need to help it with inline comments.
+
+<Warning>
+Comments cannot be placed inside Vue `<template>` blocks. Add them at the top of the `<script>` section instead.
+</Warning>
+
+<AccordionGroup>
+  <Accordion title="i18n-uses — declare a key as used">
+    Use this when the script cannot detect a dynamically constructed key:
+
+    ```js
+    // i18n-uses asyncButton.*
+    // i18n-uses rbac.globalRoles.types.*.label
+    ```
+
+    The `TRANSLATION` string can be an exact key, a wildcard pattern (`area.subarea.*`), or a regex (`/area\.subarea\.name/`).
+  </Accordion>
+
+  <Accordion title="i18n-ignore — suppress a false positive">
+    Use this when the script incorrectly detects something as a translation reference:
+
+    ```js
+    // i18n-ignore footer.wechat.title
+    ```
+  </Accordion>
+</AccordionGroup>
+
+```js AsyncButton.vue (script section)
+// i18n-uses asyncButton.*
+
+export default {
+  name: 'AsyncButton',
+  // ...
+};
+```
+
+## How extensions merge their translations
+
+Rancher UI extensions supply their own locale files and register them via the `i18n` store's `mergeLoad` action. The store deep-merges the extension's translations into the active locale, so extensions can add new keys without overwriting core strings.
+
+```ts my-extension/index.ts
+import enUs from './translations/en-us.yaml';
+
+export function init($plugin, store) {
+  store.dispatch('i18n/mergeLoad', {
+    locale: 'en-us',
+    module: enUs,
+  });
+}
+```
+
+If the locale is not yet loaded, `mergeLoad` initializes it. If it already exists, the extension's keys are deep-merged on top. This means extensions can safely override or extend any translation key namespace.
